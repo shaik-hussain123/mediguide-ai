@@ -14,7 +14,7 @@ export function publicUser(u) {
     id: u.id, email: u.email, name: u.name, role: u.role, lang: u.lang, created: u.created_at,
     totpEnabled: Boolean(u.totp_enabled), oauth: Boolean(u.oauth_sub),
     profile: { age: u.age ?? '', weight: u.weight ?? '', conditions: u.conditions || '', allergies: u.allergies || '' },
-    abha: { number: u.abha_number || '', address: u.abha_address || '' },
+    abha: { number: u.abha_number || '', address: u.abha_address || '' }, photo: u.photo || '',
   };
 }
 

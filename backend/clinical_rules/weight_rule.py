@@ -13,11 +13,12 @@ class WeightRule(BaseRule):
         finding_text = "Weight is within normal operational parameters."
         rec_text = "Standard dosing applicable."
 
+        dose_verified = med.get("doseVerified", med.get("dose_verified", True)) is not False
         if patient.weight_kg:
             mg_per_kg = req.dosage / patient.weight_kg
             max_mg_per_kg = med.get("mg_per_kg_max", 20.0)
 
-            if mg_per_kg > max_mg_per_kg:
+            if dose_verified and max_mg_per_kg and mg_per_kg > max_mg_per_kg:
                 triggered = True
                 severity = "HIGH"
                 finding_text = f"Calculated mg/kg exposure ({mg_per_kg:.2f} mg/kg) exceeds safe limit ({max_mg_per_kg} mg/kg)."

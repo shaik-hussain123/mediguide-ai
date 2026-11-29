@@ -1,19 +1,34 @@
-"""API Routes Module for MediGuide AI.
+"""API Routes Module for MediGuide AI."""
 
-This package contains dedicated route modules for Phase 2 APIs:
-- dosage.py: Dosage Safety API routes
-- interactions.py: Drug Interaction API routes
-"""
+try:
+    from . import (
+        dosage, interactions, auth, reminders,
+        emergency, adr, tracker, medicines,
+        prescriptions, places, ai, company,
+        profile, admin, ollama
+    )
+except (ImportError, ValueError):
+    from api.routes import (
+        dosage, interactions, auth, reminders,
+        emergency, adr, tracker, medicines,
+        prescriptions, places, ai, company,
+        profile, admin, ollama
+    )
 
-from . import dosage, interactions as _interactions
-
-
-def get_dosage_router():
-    return dosage.router
-
-
-def get_interactions_router():
-    return _interactions.router
-
-
-__all__ = ["dosage", "interactions"]
+__all__ = [
+    "dosage",
+    "interactions",
+    "auth",
+    "reminders",
+    "emergency",
+    "adr",
+    "tracker",
+    "medicines",
+    "prescriptions",
+    "places",
+    "ai",
+    "company",
+    "profile",
+    "admin",
+    "ollama"
+]

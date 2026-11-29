@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'user', created_at TEXT NOT NULL,
   totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, oauth_sub TEXT,
   lang TEXT NOT NULL DEFAULT 'en', age INTEGER, weight REAL, conditions TEXT DEFAULT '', allergies TEXT DEFAULT '',
-  abha_number TEXT, abha_address TEXT
+  abha_number TEXT, abha_address TEXT, photo TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS refresh_tokens (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS med_uses (med_id INTEGER PRIMARY KEY, uses TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS doctors (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, speciality TEXT NOT NULL, languages TEXT NOT NULL, modes TEXT NOT NULL, bio TEXT NOT NULL DEFAULT '',
-  user_id TEXT REFERENCES users(id)
+  user_id TEXT REFERENCES users(id), photo TEXT NOT NULL DEFAULT '',
+  experience_years INTEGER NOT NULL DEFAULT 0, consultation_fee INTEGER NOT NULL DEFAULT 0, city TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS appointments (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

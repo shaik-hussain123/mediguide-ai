@@ -38,7 +38,7 @@
 
 ## Project Overview
 
-**Purpose:** India's trusted CDSCO-approved smart medicine assistant powered by Google Gemini AI. Provides medicine information, dosage safety checks, AI-powered multimodal chat, prescription analysis, and clinical decision support for Indian healthcare context.
+**Purpose:** India's trusted CDSCO-approved smart medicine assistant powered by Ollama AI. Provides medicine information, dosage safety checks, AI-powered multimodal chat, prescription analysis, and clinical decision support for Indian healthcare context.
 
 **Target Users:**
 - Elderly patients and caregivers (primary - elderly-friendly mode built-in)
@@ -54,7 +54,7 @@
 | Frontend | Vanilla JS (ES Modules), CSS Custom Properties, Font Awesome 6, Inter Font |
 | Backend | FastAPI (Python 3.11+), Uvicorn, Motor (async MongoDB) |
 | Database | MongoDB (collections: users, audit_logs, symptom_checks, medications) |
-| AI | Google Gemini 1.5 Flash (multimodal: text + image) |
+| AI | Ollama (local/remote: llama3, llava) |
 | Auth | JWT (HS256), bcrypt password hashing, access token in memory + HttpOnly refresh cookie, auto-refresh |
 | Deployment | Static frontend (any CDN), Docker-ready backend |
 
@@ -107,7 +107,7 @@
 | Module | Path | Purpose |
 |--------|------|---------|
 | App Orchestrator | `js/app.js` | Entry point, initializes all components, handles medicine selection, auth state |
-| Configuration | `js/config.js` | App constants, Gemini API config, pharmacy URLs, image constraints |
+| Configuration | `js/config.js` | App constants, Ollama API config, pharmacy URLs, image constraints |
 | Medicine Database | `js/data/medicineDB.js` | 12 CDSCO medicines with full metadata (dosage by age, alternatives, symptoms) |
 | Helpers | `js/utils/helpers.js` | `debounce`, `escapeHtml` (XSS prevention), `showToast`, `formatDate`, `throttle` |
 | Storage | `js/utils/storage.js` | localStorage wrappers (getItem, setItem, removeItem) |
@@ -118,7 +118,7 @@
 | Search | `search.js` | Live debounced search, category filter, suggestions dropdown, keyboard nav |
 | Medicine Detail | `medicineDetail.js` | Header, dosage badges, age-based table, daily timeline, side effects, alternatives, store links, safety check form |
 | Company List | `companyList.js` | Manufacturer filter chips with medicine counts |
-| ChatBot | `chatBot.js` | Gemini multimodal chat, API key management, history persistence, image upload, quick-prompt chips |
+| ChatBot | `chatBot.js` | Ollama multimodal chat, API key management, history persistence, image upload, quick-prompt chips |
 | Auth | `auth.js` | Login/Register/Profile/Settings modals, elderly/high-contrast/font toggles, Clear All Data (SRS §8.4) |
 | Scanner | `scanner.js` | Medicine image upload (drag-drop), prescription upload (image/PDF), prescription text analysis |
 | Symptom Checker | `symptomChecker.js` | Symptom report submission to backend |
@@ -143,7 +143,7 @@
 | Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout` |
 | Medicine | `GET /api/medicine/search`, `GET /api/medicine/{med_id}`, `GET /api/medicine/{med_id}/alternatives`, `POST /api/medicine/upload` |
 | Prescription | `POST /api/prescription/upload`, `POST /api/prescription/analyze` |
-| AI Chat | `POST /api/chat` (stub — returns relevant medicines, expects frontend Gemini) |
+| AI Chat | `POST /api/chat` (stub — returns relevant medicines, expects frontend Ollama) |
 | Companies | `GET /api/company`, `GET /api/company/{company_name}` |
 | Profile | `GET /api/profile`, `PUT /api/profile` |
 | Admin | `GET /api/admin/stats`, `GET /api/admin/users`, `POST /api/admin/medicines`, `GET /api/admin/audit` |
@@ -215,8 +215,8 @@ Each rule returns `ClinicalFinding` with: ruleType, severity (LOW/MODERATE/HIGH/
 
 ## AI Integration
 
-**Gemini Integration (`js/components/chatBot.js`):**
-- Model: `gemini-1.5-flash` via `generativelanguage.googleapis.com/v1beta/models`
+**Ollama Integration (`js/components/chatBot.js`):**
+- Model: `llama3` via local Ollama endpoint
 - Multimodal: text + base64-encoded image (inline_data)
 - System instruction enforces: CDSCO-only scope, plain English, bullet lists, **mandatory disclaimer on every response**
 - Conversation history: last 10 turns for context
@@ -225,7 +225,7 @@ Each rule returns `ClinicalFinding` with: ruleType, severity (LOW/MODERATE/HIGH/
 
 **Current AI Capabilities:**
 - Text Q&A about medicines (dosage, side effects, interactions, pregnancy, elderly dosing)
-- Image analysis (identify medicine from photo via Gemini Vision)
+- Image analysis (identify medicine from photo via Ollama Vision / llava)
 - Medicine context awareness (current medicine passed from detail view)
 - Chat history persistence in localStorage (toggleable)
 - Quick-prompt chips for common queries
@@ -281,7 +281,7 @@ Each rule returns `ClinicalFinding` with: ruleType, severity (LOW/MODERATE/HIGH/
 ### AI Features
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Multimodal chat (text + image) | ✅ Complete | Gemini 1.5 Flash |
+| Multimodal chat (text + image) | ✅ Complete | Ollama (llama3/llava) |
 | API key management (set, show/hide, validate prefix) | ✅ Complete | localStorage, masked input |
 | Chat history persistence (localStorage, toggleable) | ✅ Complete | Last 40 messages |
 | Quick-prompt chips (5 common queries) | ✅ Complete | Side effects, dosage, interactions, pregnancy, elderly |
@@ -380,8 +380,8 @@ Each rule returns `ClinicalFinding` with: ruleType, severity (LOW/MODERATE/HIGH/
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Emergency Profile CRUD | ✅ Complete | Blood group, allergies, conditions, contacts, medications |
-| QR Code Generation | ✅ Complete | QR code with emergency data (base64 PNG) |
-| Public View Endpoint | ✅ Complete | `/api/emergency/view/{email}` no auth required |
+| QR Code Generation | ✅ Complete | QR code links to an opaque, expiring emergency access token |
+| Public View Endpoint | ✅ Complete | `/api/emergency/view/{token}` requires a 30-day bearer token |
 | QR Data Structure | ✅ Complete | Name, blood group, allergies, conditions, contacts, meds |
 | qrcode Library | ✅ Complete | Version 1, Medium error correction |
 
@@ -486,7 +486,7 @@ Each rule returns `ClinicalFinding` with: ruleType, severity (LOW/MODERATE/HIGH/
 - Frontend: **Production-ready** for all features (Features 1-10 complete)
 - Backend: **Functional** with integrated database-driven safety checks, all 10 features + database admin tools
 - Database: **Seeded** with 500 medications safety dataset, 13 collections with validation, indexes, and migrations
-- AI: **Frontend-only** Gemini integration (no backend RAG)
+- AI: **Frontend-only** Ollama integration (no backend RAG)
 - Auth: **Complete JWT flow** (access/refresh tokens, auto-refresh, session resume)
 - PWA: **Complete** (service worker, offline mode, install prompt, push notifications)
 - Deployment: **Not configured** (no Dockerfile, no CI/CD, no production env)
@@ -507,12 +507,12 @@ mediguide-ai/
 │   └── modals.css                  # Modal dialogs, toggles, accessibility (521 lines)
 ├── js/
 │   ├── app.js                      # Entry point, orchestrates all components
-│   ├── config.js                   # Constants, Gemini config, pharmacy URLs
+│   ├── config.js                   # Constants, Ollama config, pharmacy URLs
 │   ├── data/
 │   │   └── medicineDB.js           # 12 medicines with full metadata (398 lines)
 │   ├── components/
 │   │   ├── auth.js                 # Login/Register/Profile/Settings (416 lines)
-│   │   ├── chatBot.js              # Gemini multimodal chat (407 lines)
+│   │   ├── chatBot.js              # Ollama multimodal chat (407 lines)
 │   │   ├── clinicFinder.js         # Nearby clinic finder with map
 │   │   ├── companyList.js          # Manufacturer chips (75 lines)
 │   │   ├── medicationTracker.js    # Medication schedule CRUD, adherence dashboard (NEW)
@@ -526,7 +526,7 @@ mediguide-ai/
 │   │   └── consent.js              # Consent management (minimal)
 │   ├── services/
 │   │   ├── backend.js              # Backend API client with JWT handling
-│   │   ├── gemini.js               # Gemini AI integration
+│   │   ├── ollama.js               # Ollama AI integration
 │   │   └── voice.js                # Voice STT/TTS with enhanced dictation
 │   └── utils/
 │       ├── helpers.js              # debounce, escapeHtml, showToast, formatDate (89 lines)
@@ -584,7 +584,7 @@ mediguide-ai/
 │   └── seed_medications.py         # Python seeding script for MongoDB medications
 ├── .agent/                         # Agent config
 ├── .agents/                        # Agent config
-├── .gemini/                        # Gemini config
+├── .ollama/                        # Ollama config
 ├── .gsd/                           # GSD config
 ├── GSD-STYLE.md                    # Style guide
 ├── PROJECT_RULES.md                # Project rules
@@ -659,7 +659,7 @@ mediguide-ai/
 | `/api/medicine/upload` | POST | ✅ | Upload medicine image (JPEG/PNG/WEBP, 5MB) |
 | `/api/prescription/upload` | POST | ✅ | Upload prescription (image/PDF, 5MB) |
 | `/api/prescription/analyze` | POST | ✅ | Analyze prescription text (regex extraction) |
-| `/api/chat` | POST | 🟡 Stub | Returns relevant medicines + note to use frontend Gemini |
+| `/api/chat` | POST | 🟡 Stub | Returns relevant medicines + note to use frontend Ollama |
 | `/api/company` | GET | ✅ | List all companies |
 | `/api/company/{company_name}` | GET | ✅ | Company detail (case-insensitive) |
 | `/api/profile` | GET | ✅ | Get current user profile (requires auth) |
@@ -695,7 +695,7 @@ mediguide-ai/
 | `/api/emergency/profile` | POST | ✅ | Save emergency profile |
 | `/api/emergency/profile` | GET | ✅ | Get emergency profile |
 | `/api/emergency/qr` | GET | ✅ | Generate emergency QR code |
-| `/api/emergency/view/{email}` | GET | ✅ | Public emergency info view |
+| `/api/emergency/view/{token}` | GET | ✅ | Emergency info requires a generated opaque token |
 | `/app` | GET | ✅ | Serves frontend index.html |
 
 ---

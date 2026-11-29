@@ -29,9 +29,12 @@ class InteractionRule(BaseRule):
                     "Contraindicated": "CRITICAL"
                 }
                 severity = sev_map.get(interaction["severity"], "MODERATE")
-                finding_text = f"Interaction detected with {interaction['med_a'] if interaction['med_b'] == med_name else interaction['med_b']}: {interaction['description']}"
-                rec_text = f"Consult a doctor regarding potential {interaction['severity']} interaction."
-                evidence = EvidenceAttribution(**interaction["evidence"])
+                desc = interaction.get("description", "Potential interaction detected between medications.")
+                finding_text = f"Interaction detected with {interaction['med_a'] if interaction['med_b'] == med_name else interaction['med_b']}: {desc}"
+                sev = interaction.get("severity", "MODERATE")
+                rec_text = f"Consult a doctor regarding potential {sev} interaction."
+                ev_data = interaction.get("evidence") or {"sourceName": "MediGuide Database", "evidenceTier": 1, "confidenceScore": 95}
+                evidence = EvidenceAttribution(**ev_data)
                 break
 
         return ClinicalFinding(

@@ -14,11 +14,20 @@ export async function readJson(req, limit = 100_000) {
   const chunks = []; let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > limit) throw new HttpError(413, 'Request is too large.');
+    if (size > limit) {
+      const error = new HttpError(413, 'Request is too large.');
+      error.bodyBytes = size;
+      throw error;
+    }
     chunks.push(c);
   }
   if (!size) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw bad('Body must be valid JSON.'); }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch {
+    const error = bad('Body must be valid JSON.');
+    error.bodyBytes = size;
+    throw error;
+  }
 }
 
 export function parseCookies(req) {

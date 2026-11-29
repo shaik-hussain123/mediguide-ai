@@ -7,6 +7,7 @@ import { STORES } from '../config.js';
 import { SLOTS } from '../data/medicineDB.js';
 import { t, currentLang } from '../i18n.js';
 import * as backend from '../services/backend.js';
+import * as storage from '../utils/storage.js';
 
 const TIER_KEY = { routine: 'tierRoutine', care: 'tierCare', prescription: 'tierRx' };
 
@@ -66,7 +67,7 @@ function renderIndianRegulatory(m) {
     detail: 'This catalogue has not verified the exact product’s Schedule H, H1 or X status. Check the current pack and ask a registered pharmacist; missing data does not mean a medicine is over the counter.',
   };
   return `<section class="india-regulatory" aria-label="Indian regulatory information">
-    <h4><i class="fas fa-scale-balanced" aria-hidden="true"></i> Indian label and schedule</h4>
+    <h3><i class="fas fa-scale-balanced" aria-hidden="true"></i> Indian label and schedule</h3>
     <strong>${h(status.label)}</strong>
     <p>${h(status.detail)}</p>
     <a href="${CDSCO_RULES_URL}" target="_blank" rel="noopener noreferrer">Official CDSCO Drugs and Cosmetics Rules (2016 compilation)</a>
@@ -102,6 +103,13 @@ export function renderResults(list, selectedId, query = '') {
 }
 
 function dosageVisual(m, age) {
+  if (m.doseVerified === false) {
+    return `<section class="dosage" aria-label="Dosage guide">
+      <h3><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i> ${h(t('howToTake'))}</h3>
+      <p role="status">No verified dose schedule is available for this exact product. Product strength is not a dosage recommendation. Follow the package directions and your prescriber's instructions; ask a pharmacist if unclear.</p>
+    </section>`;
+  }
+
   const tier = TIER[m.tier] || TIER.routine;
   const icon = m.form === 'Capsule' ? 'fa-capsules' : 'fa-tablets';
   const unit = m.form === 'Capsule' ? 'capsule' : 'tablet';
@@ -109,9 +117,11 @@ function dosageVisual(m, age) {
   const slots = SLOTS.map((s) => {
     const on = m.schedule.includes(s);
     const meta = SLOT_META[s];
+    const mark = on ? (m.prn ? 'fa-clock' : 'fa-check') : 'fa-minus';
+    const timing = on ? (m.prn ? 'possible time only, if needed; not a fixed schedule' : 'scheduled dose time') : 'no dose time';
     return `<li class="slot${on ? ' on' : ''}" aria-label="${t(s)}: ${on ? (m.prn ? 'possible dose time' : 'take a dose') : 'no dose'}">
       <i class="fas ${meta.icon}" aria-hidden="true"></i><span>${t(s)}</span>
-      <i class="fas ${on ? 'fa-check' : 'fa-minus'} slot-mark" aria-hidden="true"></i></li>`;
+      <i class="fas ${mark} slot-mark" aria-hidden="true"></i><span class="sr-only">${timing}</span></li>`;
   }).join('');
   const [mealIcon, mealText] = MEAL[m.meal] || MEAL.any;
   const tabs = Object.entries(AGE).map(([k, [ic]]) => `
@@ -120,7 +130,7 @@ function dosageVisual(m, age) {
   const panels = Object.keys(AGE).map((k) => `<div class="age-panel" role="tabpanel" data-age-panel="${k}" ${k === age ? '' : 'hidden'}>${termify(m.byAge?.[k] || m.dose)}</div>`).join('');
 
   return `<section class="dosage tier-${m.tier}" aria-label="Dosage guide">
-    <h4><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i> ${h(t('howToTake'))}</h4>
+    <h3><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i> ${h(t('howToTake'))}</h3>
     <p class="dose-text">${termify(m.dose)}</p>
     <div class="dose-visual">
       <div class="dose-box" aria-label="Amount per dose: ${m.pills || 1} ${unit}">
@@ -131,7 +141,8 @@ function dosageVisual(m, age) {
       <div class="dose-box" aria-label="${mealText}">
         <i class="fas ${mealIcon} dose-big" aria-hidden="true"></i><strong>${mealText}</strong><small>meal timing</small></div>
     </div>
-    <ul class="slot-row" aria-label="Daily timeline">${slots}</ul>
+    <ul class="slot-row" aria-label="${m.prn ? 'Possible times only, not a fixed schedule' : 'Daily timeline'}">${slots}</ul>
+    ${m.prn ? '<p class="slot-note"><i class="fas fa-circle-info" aria-hidden="true"></i> Times shown are examples only, not a fixed schedule. Take only as directed on the current package or by your prescriber.</p>' : ''}
     <div class="tier-tag tier-${m.tier}"><i class="fas ${tier.icon}" aria-hidden="true"></i> <strong>${h(t(TIER_KEY[m.tier] || 'tierRoutine'))}</strong>${currentLang() === 'en' ? ` · ${tier.hint}` : ''}</div>
     <div class="age-tabs" role="tablist" aria-label="${h(t('ageGroup'))}">${tabs}</div>
     ${panels}
@@ -146,7 +157,7 @@ function alternativesTable(m) {
     <td><ul class="cons">${a.cons.map((c) => `<li><i class="fas fa-xmark" aria-hidden="true"></i><span class="sr-only">Con: </span>${h(c)}</li>`).join('')}</ul></td>
   </tr>`).join('');
   return `<section class="alternatives" aria-label="Alternatives">
-    <h4><i class="fas fa-code-compare" aria-hidden="true"></i> ${h(t('alternatives'))}</h4>
+    <h3><i class="fas fa-code-compare" aria-hidden="true"></i> ${h(t('alternatives'))}</h3>
     <div class="table-wrap" tabindex="0"><table class="alt-table">
       <caption class="sr-only">Alternatives to ${h(m.name)} with pros and cons</caption>
       <thead><tr><th scope="col">Medicine</th><th scope="col" class="pros-h">${h(t('pros'))}</th><th scope="col" class="cons-h">${h(t('cons'))}</th></tr></thead>
@@ -155,39 +166,98 @@ function alternativesTable(m) {
   </section>`;
 }
 
+function compactUses(m) {
+  if (!m.uses?.length) return '<p class="med-empty-note">No uses are listed for this catalogue entry.</p>';
+  return `<ul class="use-chips">${m.uses.map((u) => `<li>${termify(u)}</li>`).join('')}</ul>`;
+}
+
+function safetyAccordions(m) {
+  const cautions = Array.isArray(m.cautions) ? m.cautions : [];
+  const cautionMatches = (pattern) => cautions.filter((item) => pattern.test(String(item)));
+  const optional = [
+    ['Side effects', m.sideEffects || m.side_effects || cautionMatches(/side effect|cause|drows|rash|headache|nausea|vomit|constipat|swelling|dizz/i)],
+    ['Pregnancy', m.pregnancy || cautionMatches(/pregnan|breastfeed/i)],
+    ['Kidney considerations', m.kidney || m.kidneyConsiderations || cautionMatches(/kidney|renal/i)],
+    ['Liver considerations', m.liver || m.liverConsiderations || cautionMatches(/liver|hepatic/i)],
+    ['Interactions', m.interactions || cautionMatches(/interact|combine|with other|alcohol|aspirin/i)],
+  ];
+  const sections = [
+    `<details class="med-safety-accordion"><summary><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> Warnings and precautions <span>${cautions.length}</span></summary>${cautions.length ? `<ul>${cautions.map((item) => `<li>${termify(item)}</li>`).join('')}</ul>` : '<p class="med-empty-note">No warnings are available for this record. Check the current package insert.</p>'}</details>`,
+    ...optional.filter(([, value]) => value && (Array.isArray(value) ? value.length : String(value).trim())).map(([label, value]) => {
+      const values = Array.isArray(value) ? value : [value];
+      return `<details class="med-safety-accordion"><summary><i class="fas fa-circle-info" aria-hidden="true"></i> ${h(label)} <span>${values.length}</span></summary><ul>${values.map((item) => `<li>${termify(String(item))}</li>`).join('')}</ul></details>`;
+    }),
+  ];
+  return sections.join('');
+}
+
+function medicineSource(m) {
+  const sourceName = typeof m.sourceName === 'string' ? m.sourceName.trim() : '';
+  const sourceUrl = typeof m.sourceUrl === 'string' && /^https:\/\//i.test(m.sourceUrl) ? m.sourceUrl : '';
+  return `<div class="med-source-list">
+    ${sourceName && sourceUrl ? `<a class="med-source-card" href="${h(sourceUrl)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-book-medical" aria-hidden="true"></i><span><strong>${h(sourceName)}</strong><small>Dosage evidence and attribution</small></span><i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i></a>` : '<p class="med-empty-note">No external product-specific source is attached to this catalogue entry.</p>'}
+    <details class="med-safety-accordion"><summary><i class="fas fa-scale-balanced" aria-hidden="true"></i> Indian label and regulatory information</summary>${renderIndianRegulatory(m)}</details>
+    <details class="med-safety-accordion"><summary><i class="fas fa-file-lines" aria-hidden="true"></i> Legal and medical information</summary><p>Information is for general reference and does not replace a clinician’s advice or the current product packaging. Regulatory status can change; verify the medicine label and consult a qualified professional.</p></details>
+    <div class="med-authority-tags" aria-label="Reference authorities"><span>CDSCO reference</span><span>WHO</span><span>FDA</span><span>NHS</span><small>External authorities are not product sources unless a linked reference is shown above.</small></div>
+  </div>`;
+}
+
+function renderMedicineTabs(m, age, assessment) {
+  const panels = [
+    ['overview', 'Overview', `<div class="med-tab-copy"><h3>Description</h3><p class="med-desc">${termify(m.description || 'No description is available for this catalogue entry.')}</p></div><section class="med-tab-section" aria-label="Common uses"><h3><i class="fas fa-notes-medical" aria-hidden="true"></i> Common uses</h3>${compactUses(m)}</section>`],
+    ['dosage', 'Dosage', dosageVisual(m, age)],
+    ['safety', 'Safety', `<div class="med-tab-section"><h3><i class="fas fa-shield-heart" aria-hidden="true"></i> Safety information</h3>${safetyAccordions(m)}${assessment ? '<details class="med-safety-accordion"><summary><i class="fas fa-stethoscope" aria-hidden="true"></i> Assessment findings</summary><div id="clinicalFindings" class="clinical-findings"></div></details>' : ''}</div>`],
+    ['alternatives', 'Alternatives', alternativesTable(m) || '<p class="med-empty-note">No alternatives are listed for this catalogue entry. Ask a pharmacist before switching products.</p>'],
+    ['sources', 'Sources', medicineSource(m)],
+  ];
+  const tabButtons = panels.map(([id, label], i) => `<button type="button" class="med-info-tab${i === 0 ? ' active' : ''}" role="tab" id="med-tab-${id}" aria-controls="med-panel-${id}" aria-selected="${i === 0}" tabindex="${i === 0 ? '0' : '-1'}" data-med-tab="${id}">${h(label)}</button>`).join('');
+  const tabPanels = panels.map(([id, , content], i) => `<section class="med-info-panel" role="tabpanel" id="med-panel-${id}" aria-labelledby="med-tab-${id}" data-med-panel="${id}"${i === 0 ? '' : ' hidden'}>${content}</section>`).join('');
+  const charts = renderDosageCharts(m, assessment);
+  return `<div class="med-tabs-wrap"><div class="med-info-tabs" role="tablist" aria-label="Medicine information">${tabButtons}</div>${tabPanels}
+    <details class="med-advanced"><summary><i class="fas fa-sliders" aria-hidden="true"></i> Advanced dosage charts and evidence</summary>${charts}</details></div>`;
+}
+
 /** FR-2.1–2.6 */
 export function renderMedicine(m, age = 'adult', assessment = null) {
   if (!m) return '';
-  return `<article class="med-card tier-${m.tier}" aria-labelledby="medTitle">
+  const saved = storage.get('mg_saved_medicines', []);
+  const isSaved = Array.isArray(saved) && saved.some((id) => String(id) === String(m.id));
+  const safety = assessment?.overallClinicalSeverity || assessment?.riskLevel || assessment?.risk_level || '';
+  const doseSummary = m.doseVerified === false ? 'No verified dose' : (m.dose || m.frequency || 'See dose guidance');
+  const firstCaution = m.cautions?.[0] || 'Review the safety information';
+  return `<article class="med-card med-layout tier-${m.tier}" aria-labelledby="medTitle">
+    <div class="med-primary">
     <header class="med-head">
       <div class="med-icon" aria-hidden="true">${h(m.img || '💊')}</div>
-      <div class="med-title"><h3 id="medTitle">${h(m.name)}</h3>
-        <div class="med-sub">${termify(m.generic || '')} · ${h(m.form || '')}</div></div>
+      <div class="med-title"><h2 id="medTitle">${h(m.name)}</h2>
+        <div class="med-sub">${termify(m.generic || '')}</div><div class="med-strength">${h(strengthText(m))} ${h(m.form || '')}</div></div>
       <div class="med-badges">
         ${renderRegulatoryBadge(m)}
       </div>
     </header>
-    <dl class="med-meta">
-      <div><dt><i class="fas fa-industry" aria-hidden="true"></i> ${h(t('manufacturer'))}</dt>
-        <dd><button type="button" class="link-btn" data-company="${h(m.mfg)}">${h(m.mfg)}</button></dd></div>
-      <div><dt><i class="fas fa-weight-scale" aria-hidden="true"></i> ${h(t('strength'))}</dt><dd>${h(strengthText(m))}</dd></div>
-      <div><dt><i class="fas fa-tag" aria-hidden="true"></i> ${h(t('category'))}</dt><dd>${termify(m.category)}</dd></div>
-      <div><dt><i class="fas fa-users" aria-hidden="true"></i> ${h(t('ageGroup'))}</dt><dd>${h(m.ageGroup || '—')}</dd></div>
-    </dl>
-    ${renderIndianRegulatory(m)}
-    <p class="med-desc">${termify(m.description)}</p>
-    ${m.uses?.length ? `<section class="uses" aria-label="${h(t('commonlyUsed'))}"><h4><i class="fas fa-notes-medical" aria-hidden="true"></i> ${h(t('commonlyUsed'))}</h4>
-      <ul class="use-chips">${m.uses.map((u) => `<li>${termify(u)}</li>`).join('')}</ul></section>` : ''}
-    ${dosageVisual(m, age)}
-    ${assessment ? '<div id="clinicalFindings" class="clinical-findings"></div>' : ''}
-    ${m.cautions?.length ? `<section class="cautions" aria-label="Precautions"><h4><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ${h(t('important'))}</h4>
-      <ul>${m.cautions.map((c) => `<li>${termify(c)}</li>`).join('')}</ul></section>` : ''}
-    ${alternativesTable(m)}
-    ${renderDosageCharts(m, assessment)}
-    <div class="med-actions">
-      <button type="button" class="btn-secondary" data-ask="${m.id}"><i class="fas fa-comment-medical" aria-hidden="true"></i> ${h(t('askAbout'))} ${h(m.name)}</button>
-      <button type="button" class="btn-secondary" data-listen="${m.id}"><i class="fas fa-volume-up" aria-hidden="true"></i> ${h(t('listen'))}</button>
-      <button type="button" class="btn-secondary" data-remind="${m.id}"><i class="fas fa-bell" aria-hidden="true"></i> ${h(t('remindMe'))}</button></div>
+    <div class="med-meta-inline"><span><i class="fas fa-industry" aria-hidden="true"></i> Manufacturer <button type="button" class="link-btn" data-company="${h(m.mfg)}">${h(m.mfg)}</button></span><span><i class="fas fa-tag" aria-hidden="true"></i> ${termify(m.category)}</span><span><i class="fas fa-users" aria-hidden="true"></i> ${h(m.ageGroup || 'Age guidance unavailable')}</span></div>
+    <div class="med-actions med-header-actions">
+      <button type="button" class="btn-secondary" data-ask="${m.id}"><i class="fas fa-comment-medical" aria-hidden="true"></i> Ask AI</button>
+      ${m.doseVerified === false ? '' : `<button type="button" class="btn-secondary" data-remind="${m.id}"><i class="fas fa-bell" aria-hidden="true"></i> Remind me</button>`}
+      <button type="button" class="btn-secondary" data-listen="${m.id}"><i class="fas fa-volume-up" aria-hidden="true"></i> Listen</button>
+      <button type="button" class="btn-secondary" data-save-medicine="${m.id}" aria-pressed="${isSaved}"><i class="fas ${isSaved ? 'fa-heart' : 'fa-heart'}" aria-hidden="true"></i> <span>${isSaved ? 'Saved' : 'Save'}</span></button>
+      <button type="button" class="btn-secondary" data-export-medicine="${m.id}"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Export</button>
+    </div>
+    <section class="med-quick-facts" aria-label="Quick medicine information">
+      <article><span><i class="fas fa-sparkles" aria-hidden="true"></i> Uses</span><strong>${h(m.uses?.[0] || m.category || 'Not listed')}</strong></article>
+      <article><span><i class="fas fa-clock" aria-hidden="true"></i> Dosage</span><strong>${h(doseSummary)}</strong></article>
+      <article><span><i class="fas fa-shield-heart" aria-hidden="true"></i> Safety</span><strong>${h(firstCaution)}</strong></article>
+      <article><span><i class="fas fa-user-group" aria-hidden="true"></i> Age group</span><strong>${h(m.ageGroup || 'See age guidance')}</strong></article>
+    </section>
+    ${renderMedicineTabs(m, age, assessment)}
+    </div>
+    <aside class="med-sticky-summary" aria-label="Medicine quick guide">
+      <p class="med-summary-eyebrow">QUICK GUIDE</p>
+      <section><span><i class="fas fa-shield-heart" aria-hidden="true"></i> Safety review</span><strong>${h(safety || 'Not assessed')}</strong><small>${safety ? 'Based on the current assessment' : 'No percentage score is available for this medicine.'}</small></section>
+      <section><span><i class="fas fa-bell" aria-hidden="true"></i> Next reminder</span><strong>Check reminders</strong><small>See or add a dose reminder in your care plan.</small><button type="button" class="med-summary-link" data-med-reminders>Open reminders <i class="fas fa-arrow-right" aria-hidden="true"></i></button></section>
+      <section><span><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i> Quick dosage</span><strong>${h(m.doseVerified === false ? 'Not verified' : (m.dose || 'See dosage tab'))}</strong><small>Confirm instructions with the current pack label or prescriber.</small></section>
+      <button type="button" class="med-chat-cta" data-ask="${m.id}"><i class="fas fa-comment-medical" aria-hidden="true"></i> Ask MediChat</button>
+    </aside>
   </article>`;
 }
 
@@ -210,7 +280,7 @@ export function renderDosageCharts(m, assessment = null) {
   const mgPerKgMax = Number(m.mg_per_kg_max);
   const sourceName = typeof m.sourceName === 'string' ? m.sourceName.trim() : '';
   const sourceUrl = typeof m.sourceUrl === 'string' && /^https:\/\//i.test(m.sourceUrl) ? m.sourceUrl : '';
-  const hasDosageEvidence = Boolean(sourceName && sourceUrl);
+  const hasDosageEvidence = m.doseVerified !== false && Boolean(sourceName && sourceUrl);
   const hasAdultRange = hasDosageEvidence
     && Number.isFinite(safeMin) && safeMin > 0
     && Number.isFinite(safeMax) && safeMax >= safeMin;
@@ -227,7 +297,7 @@ export function renderDosageCharts(m, assessment = null) {
 
   const adultChart = hasAdultRange ? `
     <div class="dosage-chart adult-chart" aria-label="Adult dosage reference range">
-      <h5><i class="fas fa-user" aria-hidden="true"></i> Adult Dosage Range</h5>
+      <h4><i class="fas fa-user" aria-hidden="true"></i> Adult Dosage Range</h4>
       <div class="chart-bar-wrapper">
         <div class="chart-bar adult-bar" role="img" aria-label="Adult dosage range from ${safeMin} to ${safeMax} mg">
           <div class="chart-marker min-marker" style="left: 0%" aria-label="Minimum safe dose: ${safeMin} mg"></div>
@@ -242,7 +312,7 @@ export function renderDosageCharts(m, assessment = null) {
     </div>
   ` : `
     <div class="dosage-chart adult-chart" aria-label="Adult dosage range unavailable">
-      <h5><i class="fas fa-user" aria-hidden="true"></i> Adult Dosage Range</h5>
+      <h4><i class="fas fa-user" aria-hidden="true"></i> Adult Dosage Range</h4>
       ${Number.isFinite(strength) && strength > 0 ? `<p><strong>Product strength:</strong> ${strength} ${h(unit)} per ${h((m.form || 'unit').toLowerCase())}.</p>` : ''}
       <p role="status">No verified adult dosage range is available for this entry. Product strength is not a recommended dose. Follow the current package label and confirm the dose with a doctor or pharmacist.</p>
     </div>
@@ -251,7 +321,7 @@ export function renderDosageCharts(m, assessment = null) {
   // Pediatric Dosage Chart
   const pediatricChart = hasPediatricRange ? `
     <div class="dosage-chart pediatric-chart" aria-label="Pediatric dosage chart">
-      <h5><i class="fas fa-child" aria-hidden="true"></i> Pediatric Dosage Guidance</h5>
+      <h4><i class="fas fa-child" aria-hidden="true"></i> Pediatric Dosage Guidance</h4>
       <div class="chart-bar-wrapper">
         <div class="chart-bar pediatric-bar" role="img" aria-label="Pediatric dosage range up to ${pediatricMax} mg">
           <div class="chart-marker min-marker" style="left: 0%"></div>
@@ -264,31 +334,43 @@ export function renderDosageCharts(m, assessment = null) {
       </div>
       ${Number.isFinite(mgPerKgMax) && mgPerKgMax > 0 ? `<p class="mg-kg-guidance"><i class="fas fa-weight-scale" aria-hidden="true"></i> Weight-based: up to ${mgPerKgMax} mg/kg</p>` : ''}
     </div>
-  ` : '';
+  ` : `
+    <div class="dosage-chart pediatric-chart dosage-unavailable-card" aria-label="Pediatric dosage range unavailable">
+      <h4><i class="fas fa-child" aria-hidden="true"></i> Pediatric Dosage Guidance</h4>
+      <p class="dosage-unavailable" role="status"><i class="fas fa-circle-info" aria-hidden="true"></i><span>No sourced pediatric range is available for this medicine record. Do not calculate a child dose from adult information; check the exact product label and ask a clinician or pharmacist.</span></p>
+    </div>
+  `;
 
   // Show an exposure estimate only when the assessment belongs to this exact medicine.
   let exposureChart = '';
   const dailyExposure = Number(assessment?.dailyExposure ?? assessment?.daily_exposure);
-  if (assessment?.medication === m.name && Number.isFinite(dailyExposure) && dailyExposure > 0) {
+  if (m.doseVerified !== false && assessment?.medication === m.name && Number.isFinite(dailyExposure) && dailyExposure > 0) {
     const level = String(assessment.overallClinicalSeverity || assessment.riskLevel || assessment.risk_level || '').toUpperCase();
     const ruleResult = { LOW: 'No rule triggered', MODERATE: 'Review recommended', HIGH: 'Clinician review recommended' }[level] || 'Not available';
     exposureChart = `
       <div class="dosage-chart exposure-chart" aria-label="Daily exposure chart">
-        <h5><i class="fas fa-chart-line" aria-hidden="true"></i> Estimated Daily Exposure</h5>
+        <h4><i class="fas fa-chart-line" aria-hidden="true"></i> Estimated Daily Exposure</h4>
         <p><strong>${dailyExposure.toLocaleString('en-IN')} mg/day</strong></p>
         <p>Rule check: ${h(ruleResult)}</p>
         <p>This estimate uses the submitted dose and frequency; it does not establish a safe dose or replace the current package label.</p>
       </div>
     `;
+  } else {
+    exposureChart = `
+      <div class="dosage-chart exposure-chart dosage-unavailable-card" aria-label="Daily exposure estimate unavailable">
+        <h4><i class="fas fa-chart-line" aria-hidden="true"></i> Estimated Daily Exposure</h4>
+        <p class="dosage-unavailable" role="status"><i class="fas fa-circle-info" aria-hidden="true"></i><span>No matching dose-and-frequency assessment is available in this view, so a daily total is not shown. An exposure estimate is not a safe-dose verdict.</span></p>
+      </div>
+    `;
   }
 
   // Evidence attribution
-  const evidenceHtml = `
+  const evidenceHtml = hasDosageEvidence ? `
     <div class="dosage-evidence" aria-label="Evidence attribution">
-      <h5><i class="fas fa-book-medical" aria-hidden="true"></i> Evidence Source</h5>
+      <h4><i class="fas fa-book-medical" aria-hidden="true"></i> Evidence Source</h4>
       <div class="evidence-row">
         <span class="evidence-label">Source:</span>
-        <span class="evidence-value">${hasDosageEvidence ? `<a href="${h(sourceUrl)}" target="_blank" rel="noopener noreferrer">${h(sourceName)}</a>` : 'Not provided'}</span>
+        <span class="evidence-value"><a href="${h(sourceUrl)}" target="_blank" rel="noopener noreferrer">${h(sourceName)}</a></span>
       </div>
       <div class="evidence-row">
         <span class="evidence-label">Confidence:</span>
@@ -298,12 +380,12 @@ export function renderDosageCharts(m, assessment = null) {
         <span class="evidence-label">Evidence Tier:</span>
         <span class="evidence-value">${hasEvidenceTier ? `Tier ${evidenceTier}` : 'Not assigned'}</span>
       </div>
-      ${hasDosageEvidence ? '' : '<p>No linked dosage source is available for this entry, so confidence and evidence tier are not assessed.</p>'}
     </div>
-  `;
+  ` : '';
 
   return `<section class="dosage-charts" aria-labelledby="chartsTitle">
-    <h4 id="chartsTitle"><i class="fas fa-chart-bar" aria-hidden="true"></i> Dosage Safety Charts</h4>
+    <h3 id="chartsTitle"><i class="fas fa-chart-bar" aria-hidden="true"></i> Dosage Safety Charts</h3>
+    <p class="dosage-charts-intro">These charts show sourced reference data when it is available. Product strength is the amount in one tablet, capsule, or measure; it is not a recommended dose.</p>
     <div class="charts-grid">
       ${adultChart}
       ${pediatricChart}
@@ -326,11 +408,66 @@ export function initDetail(container, { onSelect, onCompany, onAsk, onListen, on
     if (lis) return onListen(Number(lis.dataset.listen));
     const rem = e.target.closest('[data-remind]');
     if (rem) return onRemind(Number(rem.dataset.remind));
+    const save = e.target.closest('[data-save-medicine]');
+    if (save) {
+      const id = save.dataset.saveMedicine;
+      const saved = storage.get('mg_saved_medicines', []);
+      const ids = Array.isArray(saved) ? saved : [];
+      const next = ids.some((savedId) => String(savedId) === id)
+        ? ids.filter((savedId) => String(savedId) !== id)
+        : [...ids, id];
+      storage.set('mg_saved_medicines', next);
+      const isSaved = next.some((savedId) => String(savedId) === id);
+      save.setAttribute('aria-pressed', String(isSaved));
+      save.querySelector('span').textContent = isSaved ? 'Saved' : 'Save';
+      save.querySelector('i').classList.toggle('fa-solid', isSaved);
+      return;
+    }
+    const exportButton = e.target.closest('[data-export-medicine]');
+    if (exportButton) {
+      const article = exportButton.closest('.med-card');
+      const text = article?.textContent?.replace(/\s+/g, ' ').trim() || 'Medicine details unavailable';
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `mediguide-medicine-${exportButton.dataset.exportMedicine}.txt`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      return;
+    }
+    const infoTab = e.target.closest('[data-med-tab]');
+    if (infoTab) {
+      const article = infoTab.closest('.med-card');
+      article.querySelectorAll('[data-med-tab]').forEach((tab) => {
+        const active = tab === infoTab;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      });
+      article.querySelectorAll('[data-med-panel]').forEach((panel) => { panel.hidden = panel.dataset.medPanel !== infoTab.dataset.medTab; });
+      return;
+    }
+    const reminders = e.target.closest('[data-med-reminders]');
+    if (reminders) {
+      document.querySelector('.page-tab[data-page="pageReminders"]')?.click();
+      return;
+    }
     const tab = e.target.closest('.age-tab');
     if (tab) {
       const scope = tab.closest('.dosage');
       scope.querySelectorAll('.age-tab').forEach((t) => { const on = t === tab; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); });
       scope.querySelectorAll('.age-panel').forEach((p) => { p.hidden = p.dataset.agePanel !== tab.dataset.age; });
     }
+  });
+  container.addEventListener('keydown', (e) => {
+    const tab = e.target.closest('[data-med-tab]');
+    if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const tabs = [...tab.closest('[role="tablist"]').querySelectorAll('[data-med-tab]')];
+    const current = tabs.indexOf(tab);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (current + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    e.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
   });
 }

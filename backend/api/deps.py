@@ -8,7 +8,8 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from typing import Optional, Dict
 import jwt
-from datetime import datetime
+import secrets
+from datetime import datetime, timezone, timedelta
 from passlib.context import CryptContext
 import os
 
@@ -51,9 +52,38 @@ async def log_audit(action: str, user: str = "anonymous", resource: str = ""):
         "action": action,
         "user": user,
         "resource": resource,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    await audit_collection.insert_one(audit_entry)
+    try:
+        await audit_collection.insert_one(audit_entry)
+    except Exception:
+        pass
+
+
+async def revoke_token(token: str):
+    """Persist token revocation so logout/rotation works across workers and restarts."""
+    if not token or db is None:
+        return
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        jti = payload.get("jti")
+        expires_at = payload.get("exp")
+        if not jti or not expires_at:
+            return
+        await db["revoked_tokens"].update_one(
+            {"jti": jti},
+            {"$setOnInsert": {"jti": jti, "expires_at": datetime.fromtimestamp(expires_at, timezone.utc)}},
+            upsert=True,
+        )
+    except jwt.PyJWTError:
+        return
+
+
+async def is_token_revoked(jti: str) -> bool:
+    """Check persistent revocation state by token identifier, never by raw JWT."""
+    if not jti or db is None:
+        return True
+    return await db["revoked_tokens"].find_one({"jti": jti}) is not None
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
@@ -62,7 +92,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email: str = payload.get("sub")
-        if email is None:
+        if email is None or await is_token_revoked(payload.get("jti")):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
     except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials")
@@ -87,7 +117,7 @@ async def get_current_user_optional(request: Request) -> Optional[dict]:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         email: str = payload.get("sub")
-        if email and users_collection is not None:
+        if email and users_collection is not None and not await is_token_revoked(payload.get("jti")):
             user = await users_collection.find_one({"email": email})
             if user:
                 user["_id"] = str(user["_id"])
@@ -115,10 +145,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 def create_access_token(data: dict, expires_delta=None) -> str:
     from datetime import timedelta
     to_encode = data.copy()
+    to_encode["jti"] = secrets.token_urlsafe(18)
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 

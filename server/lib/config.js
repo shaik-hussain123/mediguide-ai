@@ -1,4 +1,5 @@
 /** Server configuration from environment variables, with safe local defaults. */
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -20,6 +21,29 @@ function loadSecrets() {
 }
 const secrets = loadSecrets();
 
+/** Prefer explicit modern settings; legacy MONGO_URI is only used for production. */
+export function resolveMongoSettings(env = process.env) {
+  const localDefault = 'mongodb://localhost:27017/mediguide_db';
+  const configuredUrl = env.MONGODB_URI || env.MONGODB_URL
+    || (env.NODE_ENV === 'production' ? env.MONGO_URI : '')
+    || localDefault;
+  const databaseName = env.DATABASE_NAME || 'mediguide_db';
+
+  // Keep local connections pointed at the configured database even if the URI
+  // contains only a host (a common local development setting).
+  let mongodbUrl = configuredUrl;
+  try {
+    const parsed = new URL(configuredUrl);
+    if (['localhost', '127.0.0.1', '::1'].includes(parsed.hostname) && !parsed.pathname.replace(/^\/+/, '')) {
+      parsed.pathname = `/${databaseName}`;
+      mongodbUrl = parsed.toString().replace(/\/$/, '');
+    }
+  } catch { /* MongoClient will report malformed configured values. */ }
+  return { mongodbUrl, databaseName };
+}
+
+const mongoSettings = resolveMongoSettings();
+
 export const config = {
   port: Number(process.env.PORT || 5600),
   dataDir: DATA_DIR,
@@ -29,8 +53,13 @@ export const config = {
   production: process.env.NODE_ENV === 'production',
   accessTtl: 15 * 60,                       // seconds
   refreshTtl: 14 * 24 * 3600,
-  geminiEndpoint: process.env.GEMINI_ENDPOINT || 'https://generativelanguage.googleapis.com/v1beta/models',
-  geminiEnvKey: process.env.GEMINI_API_KEY || '',
+  ollamaEndpoint: process.env.OLLAMA_ENDPOINT || 'http://localhost:11434',
+  ollamaModel: ['llama3.2', 'llama3.2:latest'].includes(process.env.OLLAMA_MODEL) ? process.env.OLLAMA_MODEL : 'llama3.2:latest',
+  ollamaVisionModel: process.env.OLLAMA_VISION_MODEL || 'qwen3-vl:4b',
+  ncbiEmail: process.env.NCBI_EMAIL || '',
+  ollamaModels: ['llama3.2:latest'],
+  ollamaVisionModels: ['qwen3-vl:4b', 'llava:latest'],
+  ...mongoSettings,
   nominatimEndpoint: process.env.NOMINATIM_ENDPOINT || 'https://nominatim.openstreetmap.org/search',
   oauth: {
     authUrl: process.env.OAUTH_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth',

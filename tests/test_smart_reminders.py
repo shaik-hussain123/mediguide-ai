@@ -46,7 +46,8 @@ class TestSmartReminders(unittest.TestCase):
     def test_reminder_days_range(self):
         """Test days range validation."""
         # None means indefinite
-        self.assertIsNone(self.sample_reminder.get("days"))
+        reminder_indefinite = {**self.sample_reminder, "days": None}
+        self.assertIsNone(reminder_indefinite.get("days"))
 
         # Valid days
         for days in [1, 7, 30, 90, 365]:

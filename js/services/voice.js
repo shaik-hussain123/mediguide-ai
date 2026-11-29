@@ -1,11 +1,20 @@
 /** @file Voice-first support: read-aloud (speechSynthesis) and dictation (SpeechRecognition) in the chosen language. */
-import { LANGS, currentLang } from '../i18n.js';
+import { LANGS, currentLang, t } from '../i18n.js';
 import { getPrefs } from '../components/settings.js';
 
 export const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 export const sttSupported = Boolean(SR);
 export const isVoiceMode = () => getPrefs().voiceMode === true;
+export const shouldSpeakDoseAlerts = () => isVoiceMode() || getPrefs().speakDoseAlerts === true;
+
+/** A short, conversational dose reminder in the currently selected language. */
+export function speakDoseReminder(medicine, dose = '') {
+  return speak(t('doseSpeech', {
+    medicine: String(medicine || t('medicineName')),
+    dose: String(dose || t('scheduledDose')),
+  }));
+}
 
 /** Remove markdown marks so the voice does not read "asterisk asterisk". */
 export const plainText = (s) => String(s || '').replace(/[*_`#>]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim();

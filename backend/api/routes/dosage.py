@@ -1,18 +1,29 @@
 """Dosage Safety API Routes for MediGuide AI."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List
 
-from ...models.safety import (
-    DosageRequest, PatientProfile, DosageAssessment, SafetyScoreRequest,
-    SafetyScoreResponse, DosageCheckResponse, SafetyScoreResponseWrapper,
-    EvidenceAttribution, ClinicalFinding
-)
-from ...safety_engine import DosageSafetyEngine
-from ...api.db import db
-from ...api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
-from ...utils.rate_limiter import general_limiter
+try:
+    from ...models.safety import (
+        DosageRequest, PatientProfile, DosageAssessment, SafetyScoreRequest,
+        SafetyScoreResponse, DosageCheckResponse, SafetyScoreResponseWrapper,
+        EvidenceAttribution, ClinicalFinding
+    )
+    from ...safety_engine import DosageSafetyEngine
+    from ...api.db import db
+    from ...api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
+    from ...utils.rate_limiter import general_limiter
+except (ImportError, ValueError):
+    from models.safety import (
+        DosageRequest, PatientProfile, DosageAssessment, SafetyScoreRequest,
+        SafetyScoreResponse, DosageCheckResponse, SafetyScoreResponseWrapper,
+        EvidenceAttribution, ClinicalFinding
+    )
+    from safety_engine import DosageSafetyEngine
+    from api.db import db
+    from api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
+    from utils.rate_limiter import general_limiter
 
 
 router = APIRouter(
@@ -33,7 +44,7 @@ class DosageCheckRequest(BaseModel):
 
 @router.post("/dosage-check", response_model=DosageCheckResponse, summary="Check dosage safety for a single medication")
 @general_limiter.limit("60/minute")
-async def check_dosage_safety(req: DosageCheckRequest, current_user: dict = Depends(get_current_user)):
+async def check_dosage_safety(req: DosageCheckRequest, request: Request, current_user: dict = Depends(get_current_user)):
     """Perform dosage safety assessment for a single medication."""
     med_data = await db["medications"].find_one({"id": req.med_id})
     if not med_data:
@@ -64,7 +75,7 @@ async def check_dosage_safety(req: DosageCheckRequest, current_user: dict = Depe
 
 @router.post("/score", response_model=SafetyScoreResponseWrapper, summary="Calculate overall medication safety score")
 @general_limiter.limit("60/minute")
-async def calculate_safety_score(req: SafetyScoreRequest, current_user: dict = Depends(get_current_user)):
+async def calculate_safety_score(req: SafetyScoreRequest, request: Request, current_user: dict = Depends(get_current_user)):
     """Generate overall medication safety score for a patient's medication list."""
     if not req.med_ids:
         raise HTTPException(status_code=400, detail="At least one medication ID required")

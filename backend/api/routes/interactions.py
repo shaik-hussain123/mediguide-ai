@@ -1,14 +1,20 @@
 """Drug Interaction API Routes for MediGuide AI."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
-from ...models.safety import PatientProfile, DrugInteractionResponse, InteractionCheckResponse
-from ...api.db import db
-from ...api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
-from ...utils.rate_limiter import general_limiter
+try:
+    from ...models.safety import PatientProfile, DrugInteractionResponse, InteractionCheckResponse
+    from ...api.db import db
+    from ...api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
+    from ...utils.rate_limiter import general_limiter
+except (ImportError, ValueError):
+    from models.safety import PatientProfile, DrugInteractionResponse, InteractionCheckResponse
+    from api.db import db
+    from api.deps import log_audit, get_current_user, MEDICINES_BY_ID as FALLBACK_MEDICINES
+    from utils.rate_limiter import general_limiter
 
 
 router = APIRouter(
@@ -21,9 +27,7 @@ class InteractionCheckRequest(BaseModel):
     """Request model for drug interaction check."""
     med_ids: List[int] = Field(
         ...,
-        description="List of medication IDs to check interactions for",
-        min_length=2,
-        max_length=10
+        description="List of medication IDs to check interactions for"
     )
     patient: Optional[PatientProfile] = Field(
         None,
@@ -35,6 +39,7 @@ class InteractionCheckRequest(BaseModel):
 @general_limiter.limit("60/minute")
 async def check_interactions(
     req: InteractionCheckRequest,
+    request: Request,
     current_user: dict = Depends(get_current_user)
 ):
     """Check for drug-drug interactions among provided medications."""

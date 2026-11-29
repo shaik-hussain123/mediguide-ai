@@ -27,6 +27,7 @@ COLLECTIONS = {
     "audit_logs": "audit_logs",
     "symptom_checks": "symptom_checks",
     "reminders": "reminders",
+    "revoked_tokens": "revoked_tokens",
 }
 
 # ── Index Definitions ────────────────────────────────────────────────────────
@@ -110,6 +111,10 @@ INDEX_DEFINITIONS = {
         ([("user_email", ASCENDING)], {"name": "idx_user_email"}),
         ([("active", ASCENDING)], {"name": "idx_active"}),
         ([("start_date", ASCENDING)], {"name": "idx_start_date"}),
+    ],
+    "revoked_tokens": [
+        ([("jti", ASCENDING)], {"unique": True, "name": "idx_revoked_jti_unique"}),
+        ([("expires_at", ASCENDING)], {"expireAfterSeconds": 0, "name": "ttl_revoked_expiry"}),
     ],
 }
 

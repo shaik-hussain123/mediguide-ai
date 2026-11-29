@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 from os import getenv
 
-MONGODB_URL = getenv("MONGODB_URL", "mongodb://localhost:27017")
+MONGODB_URL = getenv("MONGODB_URI") or getenv("MONGODB_URL") or getenv("MONGO_URI") or "mongodb://localhost:27017"
 DATABASE_NAME = getenv("DATABASE_NAME", "mediguide_db")
 
 class SourceConflictEngine:

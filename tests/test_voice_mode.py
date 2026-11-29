@@ -6,6 +6,7 @@ Tests browser support detection, recognition success, recognition errors, transc
 import unittest
 import sys
 import os
+import re
 
 # Add project root to path
 sys.path.insert(0, os.path.join(os.getcwd()))
@@ -98,9 +99,9 @@ class TestVoiceMode(unittest.TestCase):
 
         for input_text, expected in test_cases:
             # This mimics the plainText function logic
-            result = input_text.replace(/[*_`#>]/g, '').replace(/^\s*[-•]\s+/gm, '').replace(/\s+/g, ' ').trim()
-            # Note: This is JavaScript regex, in Python we'd use re.sub
-            # Just verifying the test cases are correct
+            result = re.sub(r'[*_`#>]', '', input_text)
+            result = re.sub(r'^\s*[-•]\s+', '', result, flags=re.MULTILINE)
+            result = re.sub(r'\s+', ' ', result).strip()
             self.assertIsInstance(input_text, str)
             self.assertIsInstance(expected, str)
 

@@ -22,16 +22,37 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(), geolocation=(self), microphone=(self)',
   'Cross-Origin-Opener-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org; media-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org; media-src 'self' blob:; connect-src 'self' http://localhost:11434; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'",
   ...(config.production ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
 };
 
+const SENSITIVE_DIAGNOSTIC_KEY = /password|passwd|secret|token|authorization|cookie|email|phone|address|reaction|notes|image|base64|profile|birth|patient|medic(?:ine|ation)|symptom|diagnos|allerg|condition|dosage/i;
+
+function diagnosticBody(value, key = '', depth = 0) {
+  if (SENSITIVE_DIAGNOSTIC_KEY.test(key)) return '[REDACTED]';
+  if (depth > 5) return '[TRUNCATED]';
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => diagnosticBody(item, '', depth + 1));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).slice(0, 50).map(([childKey, child]) => [childKey, diagnosticBody(child, childKey, depth + 1)]));
+  if (typeof value === 'string' && value.length > 300) return `${value.slice(0, 300)}…[${value.length} chars]`;
+  return value;
+}
+
+function diagnosticUrl(url) {
+  const safe = new URL(url, 'http://localhost');
+  for (const key of safe.searchParams.keys()) if (SENSITIVE_DIAGNOSTIC_KEY.test(key) || /^(q|query|code|state)$/i.test(key)) safe.searchParams.set(key, '[REDACTED]');
+  return `${safe.pathname}${safe.search}`;
+}
+
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.webmanifest': 'application/manifest+json' };
 const PUBLIC = [
   /^index\.html$/, /^shared-report\.html$/, /^sw\.js$/, /^manifest\.json$/,
+  /^Images\/(doctor|patient)-portraits\.png$/,
   /^(css|js|icons)\//, /^data\/medicines\.json$/,
   /^node_modules\/leaflet\/dist\/leaflet\.(js|css)$/,
+  /^node_modules\/chart.js\/dist\/chart\.umd\.js$/,
+  /^node_modules\/@fortawesome\/fontawesome-free\/css\/all\.min\.css$/,
+  /^node_modules\/@fortawesome\/fontawesome-free\/webfonts\/fa-[\w-]+\.(woff2?|ttf|eot)$/,
   /^node_modules\/leaflet\/dist\/images\/(layers(-2x)?|marker-icon(-2x)?|marker-shadow)\.png$/,
 ];
 
@@ -65,6 +86,7 @@ async function authenticate(req, level) {
 export function createApp() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    let requestBody = '[not parsed]';
     try {
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed.');
@@ -82,15 +104,43 @@ export function createApp() {
       const { r, m } = match;
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       const user = r.opts.auth ? await authenticate(req, r.opts.auth) : null;
-      const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readJson(req, url.pathname === '/api/ai/generate' ? 26_000_000 : 100_000) : {};
+      const bodyLimit = ['/api/ai/generate', '/api/ai/analyze-image', '/api/medicine/analyze', '/api/medicine/ocr'].includes(url.pathname) ? 8_000_000
+        : ['/api/profile', '/api/admin/doctors'].includes(url.pathname) ? 2_000_000 : 100_000;
+      const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readJson(req, bodyLimit) : {};
+      requestBody = body;
       const out = await r.handler({ req, res, url, params, query: Object.fromEntries(url.searchParams), body, user });
       const headers = { ...SECURITY_HEADERS, ...(out.headers || {}) };
       if (out.redirect) { res.writeHead(302, { Location: out.redirect, 'Cache-Control': 'no-store', ...headers }); return res.end(); }
+      if (out.body?.available === false) {
+        const status = out.status || 200;
+        const responseBody = diagnosticBody(out.body);
+        console.error('[Request failure]', {
+          url: diagnosticUrl(req.url), method: req.method, status,
+          requestBody: diagnosticBody(requestBody), responseBody,
+          responseHeaders: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': String(Buffer.byteLength(JSON.stringify(out.body))),
+            'Cache-Control': 'no-store', ...headers,
+          },
+          validationError: { name: 'ServiceUnavailable', message: out.body.reason || 'Service is unavailable.' },
+        });
+      }
       sendJson(res, out.status || 200, out.body ?? {}, headers);
     } catch (e) {
-      if (e instanceof HttpError) return sendJson(res, e.status, { error: e.message }, SECURITY_HEADERS);
-      console.error('Unhandled error:', e);
-      sendJson(res, 500, { error: 'Something went wrong on the server.' }, SECURITY_HEADERS);
+      const status = e instanceof HttpError ? e.status : 500;
+      if (e?.bodyBytes != null) requestBody = `[unparsed request body: ${e.bodyBytes} bytes]`;
+      const responseBody = { error: e instanceof HttpError ? e.message : 'Something went wrong on the server.' };
+      const responseHeaders = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': String(Buffer.byteLength(JSON.stringify(responseBody))),
+        'Cache-Control': 'no-store', ...SECURITY_HEADERS,
+      };
+      console.error('[Request failure]', {
+        url: diagnosticUrl(req.url), method: req.method, status,
+        requestBody: diagnosticBody(requestBody), responseBody,
+        responseHeaders, validationError: { name: e?.name || 'Error', message: e?.message || String(e) },
+      });
+      sendJson(res, status, responseBody, SECURITY_HEADERS);
     }
   });
 }

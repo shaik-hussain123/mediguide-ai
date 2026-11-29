@@ -26,14 +26,14 @@ def auth_headers(client):
     response = client.post("/api/auth/register", json={
         "name": "Test User",
         "email": "test_phase2@example.com",
-        "password": "password123",
+        "password": "Password123",
         "consent": True
     })
     if response.status_code == 400:
         # User might already exist, try login
         response = client.post("/api/auth/login", json={
             "email": "test_phase2@example.com",
-            "password": "password123"
+            "password": "Password123"
         })
     assert response.status_code in [200, 201]
     token = response.json().get("accessToken") or response.json().get("access_token")
@@ -123,13 +123,13 @@ class TestInteractionAPI:
         response = client.post("/api/auth/register", json={
             "name": "Test User 2",
             "email": "test_interaction@example.com",
-            "password": "password123",
+            "password": "Password123",
             "consent": True
         })
         if response.status_code == 400:
             response = client.post("/api/auth/login", json={
                 "email": "test_interaction@example.com",
-                "password": "password123"
+                "password": "Password123"
             })
         assert response.status_code in [200, 201]
         token = response.json().get("accessToken") or response.json().get("access_token")
@@ -209,13 +209,13 @@ class TestPhase2ResponseStandards:
         response = client.post("/api/auth/register", json={
             "name": "Test User 3",
             "email": "test_response@example.com",
-            "password": "password123",
+            "password": "Password123",
             "consent": True
         })
         if response.status_code == 400:
             response = client.post("/api/auth/login", json={
                 "email": "test_response@example.com",
-                "password": "password123"
+                "password": "Password123"
             })
         assert response.status_code in [200, 201]
         token = response.json().get("accessToken") or response.json().get("access_token")

@@ -44,10 +44,10 @@ function createMap(lat, lon) {
   const container = $('#clinicMap');
   if (!container) return null;
 
-  // Clear any existing map
   if (map) {
-    map.remove();
-    map = null;
+    map.setView([lat, lon], 14);
+    requestAnimationFrame(() => map?.invalidateSize());
+    return map;
   }
 
   container.innerHTML = '';
@@ -63,7 +63,20 @@ function createMap(lat, lon) {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
   }).addTo(map);
 
+  requestAnimationFrame(() => map?.invalidateSize());
   return map;
+}
+
+function setMapStatus(message = '') {
+  const container = $('#clinicMap');
+  if (!container) return;
+  container.querySelector('.map-status')?.remove();
+  if (!message) return;
+  const status = document.createElement('p');
+  status.className = 'map-status';
+  status.setAttribute('role', 'status');
+  status.textContent = message;
+  container.appendChild(status);
 }
 
 function addUserMarker(lat, lon) {
@@ -173,14 +186,24 @@ let currentRadius = 5000;
 let isSearching = false;
 let controlsInitialized = false;
 
+const SERVER_REQUIRED_MESSAGE = 'Location and nearby-place search need the MediGuide app server. Run `npm start` and open the app at that server address (for example, http://127.0.0.1:5600), then try again. Find My Location only sets coordinates; it cannot load nearby facilities without the server.';
+
+async function appServerAvailable() {
+  if (!backend.isOnline()) await backend.refreshHealth();
+  return backend.isOnline();
+}
+
 function setLocation(lat, lon, label) {
   currentLat = lat;
   currentLon = lon;
+  markers.forEach((marker) => map?.removeLayer(marker));
+  markers = [];
   $('#currentLocation').textContent = label;
   $('#currentLocation').setAttribute('aria-label', `Selected location: ${label}`);
   $('#manualLocationResults').hidden = true;
   createMap(lat, lon);
   addUserMarker(lat, lon);
+  setMapStatus();
 }
 
 async function searchManualLocation() {
@@ -193,15 +216,17 @@ async function searchManualLocation() {
     input.focus();
     return;
   }
-  if (!backend.isOnline()) {
-    showToast('Manual place search requires the app server. You can still use Find My Location.', 'warn');
-    return;
-  }
 
   button.disabled = true;
   resultsBox.hidden = false;
-  resultsBox.textContent = 'Searching locations...';
+  resultsBox.textContent = 'Checking the app server...';
   try {
+    if (!(await appServerAvailable())) {
+      resultsBox.textContent = SERVER_REQUIRED_MESSAGE;
+      showToast(SERVER_REQUIRED_MESSAGE, 'warn');
+      return;
+    }
+    resultsBox.textContent = 'Searching locations...';
     const data = await backend.api(`/api/places/geocode?q=${encodeURIComponent(searchText)}`, { auth: false });
     manualLocations = data.results || [];
     if (!manualLocations.length) {
@@ -227,6 +252,13 @@ async function searchNearby() {
     showToast('Choose a location using Find My Location or Choose Location Manually before searching.', 'warn');
     return;
   }
+  if (!(await appServerAvailable())) {
+    const message = 'Nearby facility search requires the MediGuide app server. ' +
+      'Run `npm start` and open the app at that server address (for example, http://127.0.0.1:5600).';
+    $('#clinicList').innerHTML = `<div class="clinic-error" role="status"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><p>${h(message)}</p></div>`;
+    showToast(message, 'warn');
+    return;
+  }
 
   isSearching = true;
   const btn = $('#searchClinicsBtn');
@@ -237,7 +269,9 @@ async function searchNearby() {
   }
 
   $('#clinicList').innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Searching...</div>';
-  $('#clinicMap').innerHTML = '<div class="loading-map"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading map...</div>';
+  markers.forEach((marker) => map?.removeLayer(marker));
+  markers = [];
+  setMapStatus('Searching nearby facilities…');
 
   try {
     const params = new URLSearchParams({
@@ -252,7 +286,8 @@ async function searchNearby() {
     });
 
     renderPlaceList(data.places || []);
-    if (createMap(currentLat, currentLon)) {
+    if (map || createMap(currentLat, currentLon)) {
+      setMapStatus();
       addUserMarker(currentLat, currentLon);
       addPlaceMarkers(data.places || []);
     } else {
@@ -267,14 +302,20 @@ async function searchNearby() {
   } catch (err) {
     console.error('Places search error:', err);
     showToast(err.message || 'Failed to search nearby places. Please try again.', 'error');
-    $('#clinicList').innerHTML = `<div class="clinic-error"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><p>Failed to load places. ${h(err.message || 'Please try again.')}</p></div>`;
-    if (createMap(currentLat, currentLon)) {
+    const mapSearch = new URL('https://www.google.com/maps/search/');
+    mapSearch.searchParams.set('api', '1');
+    mapSearch.searchParams.set('query', `${TYPE_LABELS[currentType]} near ${currentLat},${currentLon}`);
+    $('#clinicList').innerHTML = `<div class="clinic-error" role="status">
+      <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+      <div><p>Nearby search is temporarily unavailable. Please try again shortly.</p>
+        <a class="clinic-fallback-link" href="${h(mapSearch.href)}" target="_blank" rel="noopener noreferrer">
+          Search this area in Google Maps <i class="fas fa-external-link-alt" aria-hidden="true"></i>
+        </a>
+      </div>
+    </div>`;
+    if (map || createMap(currentLat, currentLon)) {
       addUserMarker(currentLat, currentLon);
-      const notice = document.createElement('p');
-      notice.className = 'map-status';
-      notice.setAttribute('role', 'status');
-      notice.textContent = 'Nearby places could not be loaded. The map shows your location only.';
-      $('#clinicMap').appendChild(notice);
+      setMapStatus('Nearby places could not be loaded. The map shows your location only.');
     } else {
       $('#clinicMap').innerHTML = '<div class="map-error">Map unavailable. Use the facility list and directions instead.</div>';
     }
@@ -306,14 +347,14 @@ function getCurrentLocation() {
       const lat = position.coords.latitude;
       const lon = position.coords.longitude;
       setLocation(lat, lon, `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
-      searchNearby();
+      showToast('Location found. Searching nearby facilities...', 'info');
+      void searchNearby();
 
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = originalText;
       }
 
-      showToast('Location found! Searching nearby...', 'success');
     },
     (error) => {
       let message = 'Could not get your location. ';
@@ -411,8 +452,11 @@ export function initClinicFinder() {
     controlsInitialized = true;
   }
 
-  // Initialize map placeholder
-  $('#clinicMap').innerHTML = '<div class="map-placeholder"><i class="fas fa-map-marker-alt" aria-hidden="true"></i><p>Click "Find My Location" to start</p></div>';
+  if (map) {
+    requestAnimationFrame(() => map?.invalidateSize());
+  } else {
+    $('#clinicMap').innerHTML = '<div class="map-placeholder"><i class="fas fa-map-marker-alt" aria-hidden="true"></i><p>Click "Find My Location" to start</p></div>';
+  }
 
   // Try to restore last known location from storage
   const stored = localStorage.getItem('mediguide_last_location');

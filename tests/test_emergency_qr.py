@@ -124,7 +124,7 @@ class TestEmergencyQRIntegration(unittest.TestCase):
 
     def test_public_view_endpoint(self):
         """Test public emergency view endpoint."""
-        # Would test /api/emergency/view/{email}
+        # Would test /api/emergency/view/{opaque_token}
         expected_fields = ["name", "blood_group", "allergies", "conditions", "emergency_contact", "current_medications"]
         for field in expected_fields:
             self.assertIsInstance(field, str)
@@ -132,7 +132,7 @@ class TestEmergencyQRIntegration(unittest.TestCase):
     def test_qr_code_scan_flow(self):
         """Test QR code scan -> emergency view flow."""
         # 1. User scans QR code
-        # 2. Opens /api/emergency/view/{email}
+        # 2. Opens the unguessable /api/emergency/view/{opaque_token} URL
         # 3. Displays emergency data
         steps = ["scan", "open_url", "display_data"]
         self.assertEqual(len(steps), 3)

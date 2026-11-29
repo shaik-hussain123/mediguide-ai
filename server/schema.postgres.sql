@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','admin','doctor')), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   totp_secret TEXT, totp_enabled BOOLEAN NOT NULL DEFAULT false, oauth_sub TEXT,
   lang TEXT NOT NULL DEFAULT 'en', age SMALLINT, weight NUMERIC(5,1), conditions TEXT DEFAULT '', allergies TEXT DEFAULT '',
-  abha_number TEXT, abha_address TEXT
+  abha_number TEXT, abha_address TEXT, photo TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS refresh_tokens (
   id UUID PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS med_uses (med_id INTEGER PRIMARY KEY, uses JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS doctors (
   id UUID PRIMARY KEY, name TEXT NOT NULL, speciality TEXT NOT NULL, languages TEXT[] NOT NULL, modes TEXT[] NOT NULL, bio TEXT NOT NULL DEFAULT '',
-  user_id UUID UNIQUE REFERENCES users(id)
+  user_id UUID UNIQUE REFERENCES users(id), photo TEXT NOT NULL DEFAULT '',
+  experience_years SMALLINT NOT NULL DEFAULT 0, consultation_fee INTEGER NOT NULL DEFAULT 0, city TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS appointments (
   id UUID PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

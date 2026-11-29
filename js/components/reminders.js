@@ -6,8 +6,8 @@
 import { $, escapeHtml as h, showToast, uid } from '../utils/helpers.js';
 import * as store from '../utils/storage.js';
 import * as backend from '../services/backend.js';
-import { speak, isVoiceMode } from '../services/voice.js';
-import { getAll } from '../data/medicineDB.js';
+import { speak, shouldSpeakDoseAlerts, speakDoseReminder } from '../services/voice.js';
+import { getAll, search } from '../data/medicineDB.js';
 import { t, onLangChange } from '../i18n.js';
 import { KEYS } from '../config.js';
 
@@ -40,12 +40,13 @@ async function save() {
   const rem = {
     medicine: $('#remMedicine').value.trim(), dose: $('#remDose').value.trim().slice(0, 60), times: [...new Set(draft)].sort(),
     startDate: $('#remStart').value || localDate(), days: $('#remDays').value ? Number($('#remDays').value) : null,
+    notes: $('#remNotes').value.trim().slice(0, 200),
   };
   try {
     validate(rem);
     if (useServer()) await backend.api('/api/reminders', { method: 'POST', body: rem });
-    else { list = [{ id: uid(), ...rem, notes: '', active: true }, ...list]; store.set(KEYS.reminders, list); }
-    draft = []; $('#remMedicine').value = ''; $('#remDose').value = ''; $('#remDays').value = '';
+    else { list = [{ id: uid(), ...rem, active: true }, ...list]; store.set(KEYS.reminders, list); }
+    draft = []; $('#remMedicine').value = ''; $('#remDose').value = ''; $('#remDays').value = ''; $('#remNotes').value = '';
     showToast(t('saveReminder'), 'success'); await load();
   } catch (e) { showToast(e.message, 'error'); }
 }
@@ -79,10 +80,21 @@ export function render() {
 }
 
 function notify(r) {
-  const msg = `${t('takeNow')} ${r.medicine}${r.dose ? ` (${r.dose})` : ''}`;
+  let extraInfo = '';
+  const dbMatch = search(r.medicine)[0];
+  if (dbMatch) {
+    if (dbMatch.meal && dbMatch.meal !== 'any') {
+      extraInfo += ` (${dbMatch.meal === 'after' ? 'Take after food' : dbMatch.meal === 'before' ? 'Take before food' : ''})`;
+    }
+    if (dbMatch.description) {
+      extraInfo += `. ${dbMatch.description.slice(0, 80)}${dbMatch.description.length > 80 ? '…' : ''}`; // Truncate to ~80 chars
+    }
+  }
+
+  const msg = `${t('takeNow')} ${r.medicine}${r.dose ? ` (${r.dose})` : ''}${r.notes ? ` – ${r.notes}` : ''}${extraInfo}`;
   showToast(msg, 'warn', 15000);
   try { if ('Notification' in window && Notification.permission === 'granted') new Notification('MediGuide AI', { body: msg, icon: 'icons/icon.svg', tag: r.id }); } catch { /* some mobile browsers need a service worker */ }
-  if (isVoiceMode()) speak(msg);
+  if (shouldSpeakDoseAlerts()) speakDoseReminder(r.medicine, r.dose);
 }
 
 function tick() {
@@ -109,6 +121,11 @@ export function initReminders({ reload } = {}) {
   $('#remTimesList').addEventListener('click', (e) => { const b = e.target.closest('[data-del-time]'); if (b) { draft = draft.filter((x) => x !== b.dataset.delTime); renderDraft(); } });
   $('#remSaveBtn').addEventListener('click', save);
   $('#remNotifBtn').addEventListener('click', async () => { try { await Notification.requestPermission(); } catch { /* ignore */ } render(); });
+  $('#remVoicePreviewBtn').addEventListener('click', () => {
+    const medicine = $('#remMedicine').value.trim() || t('medicineName');
+    const dose = $('#remDose').value.trim() || t('scheduledDose');
+    if (!speakDoseReminder(medicine, dose)) showToast(t('voiceUnavailable'), 'info');
+  });
   $('#remList').addEventListener('click', async (e) => {
     const tog = e.target.closest('[data-toggle]'); const del = e.target.closest('[data-remove]');
     if (tog) { const r = list.find((x) => x.id === tog.dataset.toggle); await patch(r.id, { server: (id) => backend.api(`/api/reminders/${id}`, { method: 'PUT', body: { active: !r.active } }), local: () => { r.active = !r.active; } }); }
@@ -117,7 +134,7 @@ export function initReminders({ reload } = {}) {
   // prefill from the medicine card / prescription table
   document.addEventListener('mg:add-reminder', (e) => {
     const d = e.detail || {};
-    $('#remMedicine').value = d.medicine || ''; $('#remDose').value = d.dose || ''; $('#remDays').value = d.days || '';
+    $('#remMedicine').value = d.medicine || ''; $('#remDose').value = d.dose || ''; $('#remDays').value = d.days || ''; $('#remNotes').value = d.notes || '';
     draft = [...(d.times || [])]; renderDraft();
     document.dispatchEvent(new CustomEvent('mg:goto-tab', { detail: 'pageReminders' }));
     $('#remMedicine').focus();

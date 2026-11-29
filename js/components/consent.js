@@ -1,11 +1,12 @@
-/** @file First-use consent (SRS §8.4, NFR-3.8). Chat and scans need it because they send data to Google Gemini. */
+/** @file First-use consent (SRS §8.4, NFR-3.8). Chat and scans need it because they send data to the local AI. */
 import { $, openModal, closeModal } from '../utils/helpers.js';
 import * as store from '../utils/storage.js';
 import * as audit from '../utils/audit.js';
 import { KEYS } from '../config.js';
 
 export const getConsent = () => store.get(KEYS.consent, null);
-export const hasConsent = () => getConsent()?.accepted === true;
+const CONSENT_VERSION = 2;
+export const hasConsent = () => getConsent()?.accepted === true && getConsent()?.version === CONSENT_VERSION;
 export const sharesProfile = () => hasConsent() && getConsent().shareProfile === true;
 
 let pending = null;
@@ -23,7 +24,7 @@ export function askConsent() {
 }
 
 function settle(accepted) {
-  store.set(KEYS.consent, { accepted, shareProfile: accepted && $('#consentShareProfile').checked, date: new Date().toISOString() });
+  store.set(KEYS.consent, { accepted, version: CONSENT_VERSION, shareProfile: accepted && $('#consentShareProfile').checked, date: new Date().toISOString() });
   audit.log(accepted ? 'consent_accepted' : 'consent_declined');
   closeModal('consentModal');
   pending?.resolve(accepted);

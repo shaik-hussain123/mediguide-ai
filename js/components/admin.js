@@ -4,9 +4,11 @@ import * as store from '../utils/storage.js';
 import * as audit from '../utils/audit.js';
 import { allUsers, isAdmin, currentUser, serverMode } from './auth.js';
 import { getAll, categories, companies, setUses, resetUses, hasUsesOverride, setRemoteUse } from '../data/medicineDB.js';
-import * as gemini from '../services/gemini.js';
+import * as ollamaService from '../services/ollama.js';
 import * as backend from '../services/backend.js';
-import { KEYS, GEMINI } from '../config.js';
+import * as analytics from '../services/analytics.js';
+import { KEYS, OLLAMA } from '../config.js';
+import { readProfilePhoto, avatarMarkup } from '../utils/profilePhoto.js';
 
 const table = (head, rows, empty) => rows.length
   ? `<div class="table-wrap" tabindex="0"><table class="alt-table"><thead><tr>${head.map((x) => `<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
@@ -19,6 +21,11 @@ let adminDoctors = [];
 let adminAppointments = [];
 let editingAppointmentId = null;
 let adminSlotRequest = 0;
+let analyticsRefreshTimer = null;
+let analyticsPending = false;
+let analyticsSnapshot = null;
+let analyticsCharts = {};
+let adminDoctorPhoto = '';
 
 const istDate = (offset = 0) => new Date(Date.now() + 5.5 * 3600e3 + offset * 86400e3).toISOString().slice(0, 10);
 const apptDate = (value) => new Date(value).toLocaleString('en-IN', {
@@ -27,7 +34,7 @@ const apptDate = (value) => new Date(value).toLocaleString('en-IN', {
 
 function renderAdminDoctorList() {
   $('#adminDoctorList').innerHTML = adminDoctors.length
-    ? `<ul class="doctor-list">${adminDoctors.map((d) => `<li class="doctor-card"><div><strong><i class="fas fa-user-md" aria-hidden="true"></i> ${h(d.name)}</strong>
+    ? `<ul class="doctor-list">${adminDoctors.map((d) => `<li class="doctor-card">${avatarMarkup(d.photo, d.name, 'doctor-avatar')}<div class="doctor-card-main"><strong>${h(d.name)}</strong>
         <div class="doc-spec">${h(d.speciality)}</div><small><i class="fas fa-language" aria-hidden="true"></i> ${h(d.languages.join(', '))}</small></div>
         <small>${d.modes.map((mode) => `<span class="doctor-mode"><i class="fas ${mode === 'video' ? 'fa-video' : 'fa-hospital'}" aria-hidden="true"></i> ${h(mode)}</span>`).join(' ')}</small></li>`).join('')}</ul>`
     : '<p class="settings-note">No doctor profiles are available.</p>';
@@ -36,8 +43,8 @@ function renderAdminDoctorList() {
 function renderAdminAppointments() {
   $('#adminApptList').innerHTML = adminAppointments.length ? adminAppointments.map((a) => {
     const future = a.status === 'booked' && new Date(a.start) > new Date();
-    return `<li class="appt-item ${h(a.status)}"><div><strong><i class="fas fa-user" aria-hidden="true"></i> ${h(a.patient.name)}</strong>
-      <small>${h(a.patient.email)}</small><div><i class="fas fa-user-md" aria-hidden="true"></i> ${h(a.doctor.name)} · ${h(apptDate(a.start))} IST</div>
+    return `<li class="appt-item ${h(a.status)}">${avatarMarkup(a.patient.photo, a.patient.name, 'patient-avatar')}<div class="appt-person"><strong>${h(a.patient.name)}</strong>
+      <small>${h(a.patient.email)}</small></div>${avatarMarkup(a.doctor.photo, a.doctor.name, 'doctor-avatar')}<div class="appt-person"><strong>${h(a.doctor.name)}</strong><div>${h(apptDate(a.start))} IST</div>
       <div><i class="fas ${a.mode === 'video' ? 'fa-video' : 'fa-hospital'}" aria-hidden="true"></i> ${h(a.mode)} · <em>${h(a.status)}</em>${a.reason ? ` · ${h(a.reason)}` : ''}</div></div>
       <div class="rem-actions">${a.status === 'booked' && future ? `<button type="button" class="btn-secondary" data-reschedule="${h(a.id)}"><i class="fas fa-calendar-alt" aria-hidden="true"></i> Reschedule</button>` : ''}
       ${a.status === 'booked' ? `<button type="button" class="btn-danger" data-admin-cancel="${h(a.id)}"><i class="fas fa-calendar-times" aria-hidden="true"></i> Cancel</button>` : ''}</div></li>`;
@@ -96,16 +103,20 @@ async function refreshAdminAppointments() {
 }
 
 function renderKeyPanel() {
-  const active = serverMode() ? Boolean(serverStats?.aiReady) : gemini.hasApiKey();
+  const active = serverMode() ? Boolean(serverStats?.aiReady) : ollamaService.ollamaAvailable();
+  const configured = serverMode() ? Boolean(serverStats?.endpoint) : Boolean(ollamaService.getApiKey());
+  const status = active ? 'Active' : configured ? 'Not reachable' : 'Not set';
   $('#adminKeyStatus').className = `api-status${active ? ' active' : ''}`;
-  $('#adminKeyStatus').innerHTML = `<i class="fas fa-circle" aria-hidden="true"></i> ${active ? 'Active' : 'Not set'}`;
-  $('#adminApiKey').value = '';                                   // never echo the saved key (NFR-3.2)
-  $('#adminApiKey').placeholder = active ? '•••••••• saved. Enter a new key to replace it' : 'AIza…';
-  $('#adminModel').value = serverMode() ? serverStats?.model || '' : gemini.getModel();
-  $('#adminModel').placeholder = `Default: ${GEMINI.models[0]}`;
+  $('#adminKeyStatus').innerHTML = `<i class="fas fa-circle" aria-hidden="true"></i> ${status}`;
+  $('#adminApiEndpoint').value = serverMode() ? (serverStats?.endpoint || '') : ollamaService.getEndpoint();
+  $('#adminApiEndpoint').placeholder = 'http://localhost:11434';
+  $('#adminApiKey').value = '';
+  $('#adminApiKey').placeholder = serverMode() && serverStats?.hasKey ? 'Configured (enter new to replace)' : 'sk-… or leave blank for local Ollama';
+  $('#adminModel').value = serverMode() ? serverStats?.model || '' : ollamaService.getModel();
+  $('#adminModel').placeholder = `Default: ${OLLAMA.models[0]}`;
   $('#adminKeyNote').textContent = serverMode()
-    ? 'Stored encrypted on the server and used for everyone. It is never sent to browsers and never shown again after saving.'
-    : 'Local mode: saved in this browser only (localStorage) and sent only to Google. Run the server (npm start) to share one key with all users.';
+    ? 'Set on the server for all users. Ensure Ollama is reachable with the selected model.'
+    : 'Local mode: model used by this browser only. Run the server (npm start) for shared configuration.';
 }
 
 async function renderOAuthPanel() {
@@ -136,6 +147,100 @@ function renderMeds() {
     </div></div>`).join('');
 }
 
+export function updateAnalyticsCharts({ adr, adherence, data, chat = {} }) {
+  const Chart = globalThis.Chart;
+  const chart = (key, canvasId, emptyId, labels, values, type, colors) => {
+    if (analyticsCharts[key]) analyticsCharts[key].destroy();
+    const total = values.reduce((sum, value) => sum + value, 0);
+    $(`#${emptyId}`).hidden = total > 0;
+    const canvas = $(`#${canvasId}`);
+    canvas.parentElement.hidden = total === 0;
+    if (total && Chart) {
+      analyticsCharts[key] = new Chart(canvas, {
+        type,
+        data: { labels, datasets: [{ data: values, backgroundColor: colors, borderWidth: 1 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } },
+      });
+    }
+  };
+  chart('adr', 'adminAdrChart', 'adminAdrEmpty', ['Mild', 'Moderate', 'Severe', 'Critical'],
+    [adr.mild, adr.moderate, adr.severe, adr.critical], 'pie', ['#2a9d8f', '#e9c46a', '#f4a261', '#e76f51']);
+  chart('usage', 'adminUsageChart', 'adminUsageEmpty', ['Searches', 'Safety Checks', 'Prescription Analyses'],
+    [data.total_searches, data.total_safety_checks, data.total_prescription_analyses], 'bar', ['#4c7cf3', '#2a9d8f', '#e9c46a']);
+  chart('adherence', 'adminAdherenceChart', 'adminAdherenceEmpty', ['Taken', 'Missed', 'Skipped'],
+    [adherence.taken, adherence.missed, adherence.skipped], 'doughnut', ['#2a9d8f', '#e76f51', '#e9c46a']);
+  chart('chatLanguages', 'adminChatLanguageChart', 'adminChatLanguageEmpty',
+    (chat.languages || []).map((row) => row.language), (chat.languages || []).map((row) => row.count), 'bar', '#4c7cf3');
+  chart('chatSources', 'adminChatSourceChart', 'adminChatSourceEmpty',
+    (chat.sources || []).map((row) => row.name), (chat.sources || []).map((row) => row.count), 'bar', '#2a9d8f');
+}
+
+export function renderAnalytics(data, adr, adherence, searches, users, chat = {}) {
+  analyticsSnapshot = { data, adr, adherence, searches, users, chat };
+  const errorBox = $('#adminAnalyticsError');
+  errorBox.hidden = !data.reason;
+  errorBox.textContent = data.reason || '';
+  $('#adminStatsContent').innerHTML = statGrid([
+    ['fa-users', data.total_users, 'Total Users'],
+    ['fa-pills', data.total_medicines, 'Total Medicines'],
+    ['fa-notes-medical', data.total_adr_reports, 'ADR Reports'],
+    ['fa-bell', data.total_reminders, 'Reminders'],
+    ['fa-calendar-check', data.total_schedules, 'Schedules'],
+    ['fa-shield-alt', data.total_safety_checks, 'Safety Checks'],
+    ['fa-file-prescription', data.total_prescription_analyses, 'Prescription Analyses'],
+    ['fa-ambulance', data.total_emergency_profiles, 'Emergency Profiles'],
+    ['fa-chart-line', `${data.adherence_rate}%`, 'Adherence'],
+    ['fa-comments', chat.totalQuestions || 0, 'Chat Questions'],
+    ['fa-microphone', chat.voiceSearches || 0, 'Voice Questions'],
+  ]);
+  $('#adminTopSearches').innerHTML = table(['Medicine', 'Searches'],
+    searches.medicines.map((item) => `<tr><td>${h(item.medicine)}</td><td>${h(item.count)}</td></tr>`),
+    'No scans recorded yet.');
+  $('#adminActiveUsers').innerHTML = table(['User', 'Activity'],
+    users.users.map((item) => `<tr><td>${h(item.name)}<br><small>${h(item.email)}</small></td><td>${h(item.activity_count)}</td></tr>`),
+    'No scans recorded yet.');
+  $('#adminChatTopMedicines').innerHTML = table(['Medicine', 'Questions'], (chat.topMedicines || []).map((item) => `<tr><td>${h(item.name)}</td><td>${h(item.count)}</td></tr>`), 'No medicine questions recorded yet.');
+  $('#adminChatTopSymptoms').innerHTML = table(['Topic', 'Questions'], (chat.topSymptoms || []).map((item) => `<tr><td>${h(item.name)}</td><td>${h(item.count)}</td></tr>`), 'No symptom questions recorded yet.');
+  updateAnalyticsCharts({ adr, adherence, data, chat });
+}
+
+async function refreshAnalytics(event = 'refresh') {
+  if (!serverMode() || analyticsPending) return;
+  analyticsPending = true;
+  const status = $('#adminAnalyticsStatus');
+  const errorBox = $('#adminAnalyticsError');
+  errorBox.hidden = true;
+  status.textContent = analyticsSnapshot ? 'Refreshing…' : 'Loading…';
+  try {
+    const [data, adr, adherence, searches, users, chat] = await Promise.all([
+      analytics.getAnalytics(event),
+      analytics.getADRAnalytics(),
+      analytics.getAdherenceAnalytics(),
+      analytics.getSearchAnalytics(),
+      analytics.getUserAnalytics(),
+      analytics.getChatAnalytics(),
+    ]);
+    renderAnalytics(data, adr, adherence, searches, users, chat);
+    status.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  } catch (error) {
+    const message = error.status === 401 ? 'Your session expired. Sign in again to view analytics.'
+      : error.status === 403 ? 'Admin access is required to view analytics.'
+        : error.message || 'Analytics could not be loaded.';
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    if (!analyticsSnapshot) {
+      $('#adminStatsContent').innerHTML = '<p class="analytics-empty">Analytics data is unavailable.</p>';
+      ['adminAdrEmpty', 'adminUsageEmpty', 'adminAdherenceEmpty', 'adminChatLanguageEmpty', 'adminChatSourceEmpty'].forEach((id) => { $(`#${id}`).textContent = 'No analytics have been recorded yet.'; $(`#${id}`).hidden = false; });
+      ['adminAdrChart', 'adminUsageChart', 'adminAdherenceChart', 'adminChatLanguageChart', 'adminChatSourceChart'].forEach((id) => { $(`#${id}`).parentElement.hidden = true; });
+      $('#adminTopSearches').innerHTML = '<p class="analytics-empty">Analytics data is unavailable.</p>';
+      $('#adminActiveUsers').innerHTML = '<p class="analytics-empty">Analytics data is unavailable.</p>';
+    }
+    status.textContent = analyticsSnapshot ? 'Showing the last successful data.' : '';
+  } finally {
+    analyticsPending = false;
+  }
+}
+
 async function render() {
   const meds = getAll();
   try {
@@ -143,15 +248,13 @@ async function render() {
       $('#adminAppointmentTools').hidden = false;
       $('#adminAppointmentsUnavailable').hidden = true;
       serverStats = await backend.api('/api/admin/stats');
-      const s = serverStats;
-      $('#adminStatsContent').innerHTML = statGrid([['fa-pills', meds.length, 'Medicines'], ['fa-users', s.users, 'Accounts'], ['fa-user-lock', s.twoFactorUsers, 'With 2FA'],
-        ['fa-calendar-check', s.appointments, 'Booked visits'], ['fa-bell', s.reminders, 'Reminders'], ['fa-robot', s.aiRequests, 'AI requests'], ['fa-building', companies().length, 'Manufacturers']]);
+      await refreshAnalytics('view');
       const { users } = await backend.api('/api/admin/users');
       const me = currentUser();
-      $('#adminUsersContent').innerHTML = table(['Name', 'Email', 'Role', '2FA', 'Created', ''], users.map((u) => {
+      $('#adminUsersContent').innerHTML = table(['Photo', 'Name', 'Email', 'Role', '2FA', 'Created', ''], users.map((u) => {
         const role = u.role === 'admin' || u.role === 'doctor' ? 'user' : 'admin';
         const label = u.role === 'admin' ? 'Make user' : u.role === 'doctor' ? 'Remove doctor access' : 'Make admin';
-        return `<tr><td>${h(u.name)}</td><td>${h(u.email)}</td><td>${h(u.role)}</td><td>${u.totpEnabled ? 'On' : 'Off'}</td><td>${h(formatDate(u.created, false))}</td>
+        return `<tr><td>${avatarMarkup(u.photo, u.name, 'table-avatar')}</td><td>${h(u.name)}</td><td>${h(u.email)}</td><td>${h(u.role)}</td><td>${u.totpEnabled ? 'On' : 'Off'}</td><td>${h(formatDate(u.created, false))}</td>
           <td>${u.id === me.id ? '' : `<button type="button" class="btn-secondary" data-role="${role}" data-user="${h(u.id)}">${label}</button>`}</td></tr>`;
       }), 'No accounts yet.');
       adminPatients = users.filter((u) => u.role === 'user');
@@ -164,10 +267,13 @@ async function render() {
     } else {
       $('#adminAppointmentTools').hidden = true;
       $('#adminAppointmentsUnavailable').hidden = false;
+      $('.analytics-toolbar').hidden = true;
+      $('.analytics-charts').hidden = true;
+      $('.analytics-lists').hidden = true;
       $('#adminStatsContent').innerHTML = `${statGrid([['fa-pills', meds.length, 'Medicines'], ['fa-building', companies().length, 'Manufacturers'], ['fa-tags', categories().length, 'Categories'],
         ['fa-users', allUsers().length, 'Local accounts'], ['fa-comments', store.get(KEYS.chat, []).length, 'Saved chat records'], ['fa-camera', store.get(KEYS.scans, []).length, 'Scans']])}
         <p class="settings-note">Local mode reads this browser's data only. Run the server (npm start) for site-wide data.</p>`;
-      $('#adminUsersContent').innerHTML = table(['Name', 'Email', 'Role', 'Created'], allUsers().map((u) => `<tr><td>${h(u.name)}</td><td>${h(u.email)}</td><td>${h(u.role)}</td><td>${h(formatDate(u.created, false))}</td></tr>`), 'No accounts on this device yet.');
+      $('#adminUsersContent').innerHTML = table(['Photo', 'Name', 'Email', 'Role', 'Created'], allUsers().map((u) => `<tr><td>${avatarMarkup(u.photo, u.name, 'table-avatar')}</td><td>${h(u.name)}</td><td>${h(u.email)}</td><td>${h(u.role)}</td><td>${h(formatDate(u.created, false))}</td></tr>`), 'No accounts on this device yet.');
       $('#adminAuditContent').innerHTML = table(['Time', 'Event', 'Detail'], audit.all().map((a) => `<tr><td>${h(formatDate(a.t))}</td><td>${h(a.event)}</td><td>${h(a.detail || '—')}</td></tr>`), 'No events yet.');
     }
   } catch (e) { showToast(e.message, 'error'); }
@@ -189,16 +295,80 @@ export function initAdmin() {
     closeModal('profileModal');
     await render();
     openModal('adminModal');
+    clearInterval(analyticsRefreshTimer);
+    analyticsRefreshTimer = setInterval(() => {
+      if ($('#adminModal').hidden) {
+        clearInterval(analyticsRefreshTimer);
+        analyticsRefreshTimer = null;
+        return;
+      }
+      refreshAnalytics('refresh');
+    }, 30_000);
   }
 
-  $$('.admin-tab').forEach((tab) => {
+  $('#adminAnalyticsRefresh').addEventListener('click', () => refreshAnalytics('refresh'));
+  $('#adminAnalyticsExport').addEventListener('click', async () => {
+    if (!analyticsSnapshot) return;
+    const { data, adr, adherence, searches, users, chat = {} } = analyticsSnapshot;
+    const rows = [
+      ['Metric', 'Value'],
+      ...Object.entries(data),
+      ...Object.entries(adr).map(([key, value]) => [`ADR ${key}`, value]),
+      ...Object.entries(adherence).map(([key, value]) => [`Adherence ${key}`, value]),
+      ...searches.medicines.map((item) => [`Top search: ${item.medicine}`, item.count]),
+      ...users.users.map((item) => [`Active user: ${item.email}`, item.activity_count]),
+      ['Chat questions', chat.totalQuestions || 0],
+      ['Voice questions', chat.voiceSearches || 0],
+      ...(chat.languages || []).map((item) => [`Chat language: ${item.language}`, item.count]),
+      ...(chat.sources || []).map((item) => [`Trusted source: ${item.name}`, item.count]),
+      ...(chat.topMedicines || []).map((item) => [`Chat medicine: ${item.name}`, item.count]),
+      ...(chat.topSymptoms || []).map((item) => [`Chat symptom: ${item.name}`, item.count]),
+    ];
+    try {
+      await analytics.logAnalyticsExport();
+      const csv = rows.map((row) => row.map((value) => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'mediguide-analytics.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { showToast(error.message, 'error'); }
+  });
+
+  const adminSectionCopy = {
+    adminPanelStats: ['Operations overview', 'Monitor care activity and manage your workspace.'],
+    adminPanelAppointments: ['Appointments', 'Review and coordinate upcoming patient visits.'],
+    adminPanelUsers: ['People', 'Manage the accounts and profiles in your MediGuide workspace.'],
+    adminPanelMeds: ['Medicine data', 'Maintain the medicine information available across MediGuide.'],
+    adminPanelAudit: ['Activity log', 'Review recent administrative and account activity.'],
+    adminPanelKeys: ['AI & sign-in', 'Configure the AI services and sign-in options for this workspace.'],
+  };
+  const adminTabs = $$('.admin-tab');
+  adminTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
-      $$('.admin-tab').forEach((item) => {
+      adminTabs.forEach((item) => {
         const active = item === tab;
         item.classList.toggle('active', active);
         item.setAttribute('aria-selected', String(active));
+        item.tabIndex = active ? 0 : -1;
       });
       $$('.admin-panel').forEach((panel) => { panel.hidden = panel.id !== tab.dataset.panel; });
+      const [title, description] = adminSectionCopy[tab.dataset.panel] || adminSectionCopy.adminPanelStats;
+      $('#adminWorkspaceTitle').textContent = title;
+      $('#adminWorkspaceDescription').textContent = description;
+    });
+    tab.addEventListener('keydown', (event) => {
+      const current = adminTabs.indexOf(tab);
+      let next = current;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (current + 1) % adminTabs.length;
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (current - 1 + adminTabs.length) % adminTabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = adminTabs.length - 1;
+      else return;
+      event.preventDefault();
+      adminTabs[next].focus();
+      adminTabs[next].click();
     });
   });
 
@@ -292,20 +462,34 @@ export function initAdmin() {
       email: $('#adminDoctorEmail').value,
       password: $('#adminDoctorPassword').value,
       speciality: $('#adminDoctorSpeciality').value,
+      experienceYears: $('#adminDoctorExperience').value,
+      consultationFee: $('#adminDoctorFee').value,
+      city: $('#adminDoctorCity').value,
       languages: $('#adminDoctorLanguages').value.split(',').map((language) => language.trim()).filter(Boolean),
       bio: $('#adminDoctorBio').value,
+      photo: adminDoctorPhoto,
       modes,
     };
     try {
       await backend.api('/api/admin/doctors', { method: 'POST', body });
     } catch (error) { showToast(error.message, 'error'); return; }
     $('#adminDoctorForm').reset();
+    adminDoctorPhoto = ''; $('#adminDoctorPhotoPreview').innerHTML = '';
     showToast('Doctor login created. The password was not retained or displayed.', 'success');
     try {
       adminDoctors = (await backend.api('/api/doctors', { auth: false })).doctors;
       setAdminAppointmentOptions();
       renderAdminDoctorList();
     } catch (error) { showToast(`Doctor login was created, but the list could not be refreshed: ${error.message}`, 'error'); }
+  });
+
+  $('#adminDoctorPhotoInput').addEventListener('change', async (event) => {
+    const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
+    if (!file) return;
+    try {
+      adminDoctorPhoto = await readProfilePhoto(file);
+      $('#adminDoctorPhotoPreview').innerHTML = avatarMarkup(adminDoctorPhoto, $('#adminDoctorName').value || 'Doctor', 'doctor-avatar');
+    } catch (error) { showToast(error.message, 'error'); }
   });
 
   $('#adminToggleKey').addEventListener('click', () => {
@@ -320,18 +504,27 @@ export function initAdmin() {
 
   $('#adminSaveKey').addEventListener('click', async () => {
     if (!guard()) return;
-    const key = $('#adminApiKey').value.trim();
+    const apiKey = $('#adminApiKey').value.trim();
+    const endpoint = $('#adminApiEndpoint').value.trim();
+    const model = $('#adminModel').value.trim();
     try {
       if (serverMode()) {
-        const model = $('#adminModel').value.trim();
-        if (!key && model === (serverStats?.model || '')) return showToast('Nothing to save. Enter a new key or model.', 'info');
-        await backend.api('/api/admin/ai', { method: 'PUT', body: { ...(key ? { apiKey: key } : {}), model } });
+        const body = {};
+        if (model !== (serverStats?.model || '')) body.model = model;
+        if (endpoint && endpoint !== (serverStats?.endpoint || '')) body.endpoint = endpoint;
+        if (apiKey) body.apiKey = apiKey;
+        if (!Object.keys(body).length) return showToast('Nothing to save. Enter a new key, endpoint URL, or model.', 'info');
+        await backend.api('/api/admin/ai', { method: 'PUT', body });
         await backend.refreshHealth(); serverStats = await backend.api('/api/admin/stats');
       } else {
-        const before = gemini.getModel();
-        if (key) { gemini.setApiKey(key); audit.log('api_key_set'); }
-        gemini.setModel($('#adminModel').value);
-        if (!key && gemini.getModel() === before) return showToast('Nothing to save. Enter a new key or model.', 'info');
+        const beforeKey = ollamaService.getApiKey();
+        const beforeModel = ollamaService.getModel();
+        const beforeEndpoint = ollamaService.getEndpoint();
+        ollamaService.setModel(model);
+        if (endpoint) ollamaService.setEndpoint(endpoint);
+        if (apiKey) ollamaService.setApiKey(apiKey);
+        else if (beforeKey) ollamaService.setApiKey(''); // clear if user emptied it
+        if (model === beforeModel && endpoint === beforeEndpoint && apiKey === beforeKey) return showToast('Nothing to save. Enter a new value.', 'info');
       }
       showToast('Saved.', 'success'); renderKeyPanel();
     } catch (e) { showToast(e.message, 'error'); }
@@ -339,11 +532,11 @@ export function initAdmin() {
 
   $('#adminRemoveKey').addEventListener('click', async () => {
     if (!guard()) return;
-    const has = serverMode() ? serverStats?.aiReady : gemini.hasApiKey();
-    if (!has || !window.confirm('Remove the API key? Chat and scanning will stop working until a new key is added.')) return;
+    const has = serverMode() ? Boolean(serverStats?.endpoint || serverStats?.hasKey) : ollamaService.hasApiKey();
+    if (!has || !window.confirm('Remove the API key and endpoint? Chat and scanning will stop working until a new model is selected.')) return;
     try {
-      if (serverMode()) { await backend.api('/api/admin/ai', { method: 'PUT', body: { clear: true } }); await backend.refreshHealth(); serverStats = await backend.api('/api/admin/stats'); }
-      else { gemini.clearApiKey(); audit.log('api_key_removed'); }
+      if (serverMode()) { await backend.api('/api/admin/ai', { method: 'PUT', body: { clear: true, model: '', endpoint: '' } }); await backend.refreshHealth(); serverStats = await backend.api('/api/admin/stats'); }
+      else { ollamaService.setApiKey(''); ollamaService.setEndpoint(''); audit.log('api_key_removed'); }
       showToast('API key removed.', 'success'); renderKeyPanel();
     } catch (e) { showToast(e.message, 'error'); }
   });

@@ -2,8 +2,9 @@ import json, subprocess, time, os, hmac, hashlib, struct, base64, urllib.request
 from playwright.sync_api import sync_playwright
 
 tmp = tempfile.mkdtemp(); dbf = os.path.join(tmp, 't.db')
-env = {**os.environ, 'PORT':'5601','DATA_DIR':tmp,'DB_FILE':dbf,'GEMINI_ENDPOINT':'http://127.0.0.1:5602/v1beta/models'}
-procs = [subprocess.Popen(['node','fakegem.mjs'], cwd='/tmp/e2e'), subprocess.Popen(['node','--no-warnings','server/index.js'], cwd='/home/claude/mediguide-ai', env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)]
+env = {**os.environ, 'PORT':'5601','DATA_DIR':tmp,'DB_FILE':dbf,'OLLAMA_ENDPOINT':'http://127.0.0.1:5602'}
+# No separate fake gemini proxy needed - server routes to Ollama directly via /api/ai/generate
+procs = [subprocess.Popen(['node','--no-warnings','server/index.js'], cwd='/home/claude/mediguide-ai', env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)]
 time.sleep(1.5)
 BASE='http://localhost:5601'
 def post(path, body):
@@ -85,7 +86,7 @@ with sync_playwright() as p:
     r['voice_autosend_and_spoke']=page.evaluate('window.__spoken.length')>0 and page.evaluate('window.__listens')==1
     r['spoken_sample']=page.evaluate('window.__spoken[0]')
     calls=json.load(urllib.request.urlopen('http://127.0.0.1:5602/__calls'))
-    r['gemini_key_from_server']=calls[-1]['key']; r['browser_never_called_google']=not any('generativelanguage' in u for u in browser_reqs); r['proxy_used']=any('/api/ai/generate' in u for u in browser_reqs)
+    r['ollama_key_from_server']=calls[-1]['key']; r['browser_never_called_google']=not any('generativelanguage' in u for u in browser_reqs); r['proxy_used']=any('/api/ai/generate' in u for u in browser_reqs)
     r['lang_in_system']='Reply in English' in calls[-1]['sys']
     page.select_option('#langSelect','ta'); page.fill('#chatInput','hello'); page.click('#sendChatBtn'); page.wait_for_timeout(800)
     r['tamil_in_system']='Reply in Tamil' in json.load(urllib.request.urlopen('http://127.0.0.1:5602/__calls'))[-1]['sys']

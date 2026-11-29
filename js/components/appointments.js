@@ -2,6 +2,7 @@
 import { $, escapeHtml as h, showToast } from '../utils/helpers.js';
 import * as backend from '../services/backend.js';
 import { t, onLangChange } from '../i18n.js';
+import { avatarMarkup } from '../utils/profilePhoto.js';
 
 let doctors = [];
 let selected = null;      // {doctor, date, slot, mode}
@@ -28,6 +29,7 @@ async function load() {
       return;
     }
     if (!doctors.length) doctors = (await backend.api('/api/doctors', { auth: false })).doctors;
+    populateDoctorFilters();
     renderDoctors();
     const { appointments } = await backend.api('/api/appointments');
     renderAppointments(appointments);
@@ -35,16 +37,37 @@ async function load() {
 }
 
 function renderDoctors() {
-  $('#doctorList').innerHTML = doctors.map((d) => `<li class="doctor-card"><div><strong>${h(d.name)}</strong><div class="doc-spec">${h(d.speciality)}</div>
-    <small>${h(d.languages.join(', '))}</small><p>${h(d.bio)}</p></div>
-    <button type="button" class="btn-primary" data-book="${h(d.id)}"><i class="fas fa-calendar-plus" aria-hidden="true"></i> ${t('book')}</button></li>`).join('');
+  const query = ($('#doctorSearch')?.value || '').trim().toLocaleLowerCase();
+  const speciality = $('#doctorSpecialityFilter')?.value || '';
+  const filtered = doctors.filter((doctor) => (!speciality || doctor.speciality === speciality)
+    && (!query || [doctor.name, doctor.speciality, doctor.city, ...doctor.languages].join(' ').toLocaleLowerCase().includes(query)));
+  $('#doctorList').innerHTML = filtered.length ? filtered.map((d) => `<li class="doctor-card">
+    <div class="doctor-card-top">${avatarMarkup(d.photo, d.name, 'doctor-avatar')}<div class="doctor-card-main"><strong>${h(d.name)}</strong><div class="doc-spec">${h(d.speciality)}</div>
+      <small>${h(d.languages.join(' · '))}</small></div></div>
+    <div class="doctor-card-meta">${d.experienceYears ? `<span><i class="fas fa-award" aria-hidden="true"></i> ${t('doctorExperience', { n: d.experienceYears })}</span>` : ''}
+      ${d.city ? `<span><i class="fas fa-map-marker-alt" aria-hidden="true"></i> ${h(d.city)}</span>` : ''}
+      <span><i class="fas fa-video" aria-hidden="true"></i> ${h(d.modes.map((mode) => mode === 'video' ? t('videoCall') : t('clinic')).join(' · '))}</span></div>
+    <p>${h(d.bio)}</p>
+    <div class="doctor-card-action">${d.consultationFee ? `<span class="doctor-fee"><small>${t('consultationFee')}</small><strong>₹${h(d.consultationFee)}</strong></span>` : '<span></span>'}
+      <button type="button" class="btn-primary" data-book="${h(d.id)}"><i class="fas fa-calendar-check" aria-hidden="true"></i> ${t('book')}</button></div>
+  </li>`).join('')
+    : doctors.length ? `<li class="doctor-empty"><i class="fas fa-search" aria-hidden="true"></i><strong>${t('noDoctorsMatch')}</strong></li>`
+      : `<li class="doctor-empty"><i class="fas fa-user-md" aria-hidden="true"></i><strong>${t('noDoctors')}</strong><span>${t('noDoctorsNote')}</span></li>`;
+}
+
+function populateDoctorFilters() {
+  const filter = $('#doctorSpecialityFilter');
+  const selected = filter.value;
+  const specialities = [...new Set(doctors.map((doctor) => doctor.speciality))].sort();
+  filter.innerHTML = `<option value="">${h(t('allSpecialities'))}</option>${specialities.map((value) => `<option value="${h(value)}">${h(value)}</option>`).join('')}`;
+  filter.value = specialities.includes(selected) ? selected : '';
 }
 
 function renderAppointments(list) {
   $('#apptList').innerHTML = list.length ? list.map((a) => {
     const upcoming = a.status === 'booked' && new Date(a.start) > new Date();
     const joinable = a.room && canJoin(a.start);
-    return `<li class="appt-item ${a.status}"><div><strong>${h(a.doctor.name)}</strong> <small>${h(a.doctor.speciality)}</small>
+    return `<li class="appt-item ${a.status}">${avatarMarkup(a.doctor.photo, a.doctor.name, 'doctor-avatar')}<div class="appt-person"><strong>${h(a.doctor.name)}</strong> <small>${h(a.doctor.speciality)}</small>
       <div>${h(fmt(a.start))} IST · ${a.mode === 'video' ? t('videoCall') : t('clinic')} · <em>${h(a.status)}</em></div>${a.reason ? `<small>${h(a.reason)}</small>` : ''}</div>
       <div class="rem-actions">${a.mode === 'video' && a.status === 'booked' ? (joinable
         ? `<a class="btn-primary" href="${h(a.room)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-video" aria-hidden="true"></i> ${t('join')}</a>`
@@ -60,8 +83,8 @@ function renderDoctorAppointments(list) {
       ? `<button type="button" class="${future ? 'btn-danger' : 'btn-primary'}" data-doctor-status="${future ? 'cancelled' : 'completed'}" data-appointment="${h(a.id)}">
           <i class="fas ${future ? 'fa-calendar-times' : 'fa-check-circle'}" aria-hidden="true"></i> ${future ? 'Cancel appointment' : 'Mark completed'}</button>`
       : '';
-    return `<li class="appt-item ${h(a.status)}"><div><strong><i class="fas fa-user" aria-hidden="true"></i> ${h(a.patient.name)}</strong>
-      <small>${h(a.patient.email)}</small><div><i class="fas fa-user-md" aria-hidden="true"></i> ${h(a.doctor.name)} · ${h(fmt(a.start))} IST · ${a.mode === 'video' ? t('videoCall') : t('clinic')}</div>
+    return `<li class="appt-item ${h(a.status)}">${avatarMarkup(a.patient.photo, a.patient.name, 'patient-avatar')}<div class="appt-person"><strong>${h(a.patient.name)}</strong>
+      <small>${h(a.patient.email)}</small></div>${avatarMarkup(a.doctor.photo, a.doctor.name, 'doctor-avatar')}<div class="appt-person"><strong>${h(a.doctor.name)}</strong><div>${h(fmt(a.start))} IST · ${a.mode === 'video' ? t('videoCall') : t('clinic')}</div>
       <div><i class="fas fa-info-circle" aria-hidden="true"></i> <em>${h(a.status)}</em>${a.reason ? ` · ${h(a.reason)}` : ''}</div>
       ${a.room ? `<a class="btn-primary" href="${h(a.room)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-video" aria-hidden="true"></i> Open visit</a>` : ''}</div>
       ${action ? `<div class="rem-actions">${action}</div>` : ''}</li>`;
@@ -79,6 +102,8 @@ async function loadSlots() {
 
 export function initAppointments() {
   $('#bookDate').min = istDate(0); $('#bookDate').max = istDate(14);
+  $('#doctorSearch').addEventListener('input', renderDoctors);
+  $('#doctorSpecialityFilter').addEventListener('change', renderDoctors);
   $('#doctorList').addEventListener('click', (e) => {
     const b = e.target.closest('[data-book]'); if (!b) return;
     const doctor = doctors.find((d) => d.id === b.dataset.book);

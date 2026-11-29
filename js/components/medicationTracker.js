@@ -2,10 +2,11 @@
  * @file Medication Tracker component.
  * Features: schedule management, dose logging, adherence dashboard.
  */
-import { $, $$, showToast, escapeHtml as h, formatDate } from '../utils/helpers.js';
+import { $, $$, showToast, escapeHtml as h, formatDate, openModal, closeModal } from '../utils/helpers.js';
 import * as backend from '../services/backend.js';
 import { t, currentLang, onLangChange } from '../i18n.js';
 import { currentUser } from './auth.js';
+import { shouldSpeakDoseAlerts, speakDoseReminder } from '../services/voice.js';
 
 const SLOT_LABELS = {
   morning: 'Morning',
@@ -24,6 +25,49 @@ const STATUS_LABELS = {
 
 let currentScheduleId = null;
 let adherenceChart = null;
+let trackerInitialized = false;
+let scheduleAlertsTimer = null;
+let scheduleAlertBusy = false;
+const alertedScheduleDoses = new Set(JSON.parse(sessionStorage.getItem('mg_schedule_alerts') || '[]'));
+
+const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+async function checkScheduleAlerts(now = new Date()) {
+  const user = currentUser();
+  if (!backend.isOnline() || !user || scheduleAlertBusy) return;
+  scheduleAlertBusy = true;
+  try {
+    const { schedules = [] } = await backend.api('/api/schedules', { auth: true });
+    const today = localDate(now);
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    for (const schedule of schedules) {
+      if (!schedule.active || today < schedule.start_date || (schedule.end_date && today > schedule.end_date)
+        || !schedule.days.includes(now.getDay()) || !schedule.times.includes(time)) continue;
+      const key = `${user.id}:${schedule._id}:${today}:${time}`;
+      if (alertedScheduleDoses.has(key)) continue;
+      alertedScheduleDoses.add(key);
+      sessionStorage.setItem('mg_schedule_alerts', JSON.stringify([...alertedScheduleDoses].slice(-100)));
+      const message = `${t('takeNow')} ${schedule.med_name} (${schedule.dosage})`;
+      showToast(message, 'warn', 15000);
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification(t('remTitle'), { body: message, icon: 'icons/icon.svg', tag: key });
+        }
+      } catch { /* notifications may be unavailable in some browsers */ }
+      if (shouldSpeakDoseAlerts()) speakDoseReminder(schedule.med_name, schedule.dosage);
+    }
+  } catch (error) {
+    console.debug('Schedule voice reminder check unavailable:', error.message);
+  } finally {
+    scheduleAlertBusy = false;
+  }
+}
+
+export function initScheduleAlerts() {
+  if (scheduleAlertsTimer) return;
+  checkScheduleAlerts();
+  scheduleAlertsTimer = window.setInterval(checkScheduleAlerts, 20000);
+}
 
 function timeToSlot(timeStr) {
   const hour = parseInt(timeStr.split(':')[0], 10);
@@ -50,6 +94,13 @@ function getTodayDateString() {
 async function loadSchedules() {
   const container = $('#scheduleList');
   if (!container) return;
+  const addScheduleButton = $('#addScheduleBtn');
+  if (!currentUser()) {
+    if (addScheduleButton) addScheduleButton.disabled = true;
+    container.innerHTML = '<div class="tracker-empty"><p>Log in to view and manage medication schedules.</p></div>';
+    return;
+  }
+  if (addScheduleButton) addScheduleButton.disabled = false;
 
   try {
     const data = await backend.api('/api/schedules', { auth: true });
@@ -94,6 +145,9 @@ function renderScheduleList(schedules) {
         ${schedule.days.map((d, i) => d ? `<span class="day-chip active">${DAY_LABELS[i]}</span>` : `<span class="day-chip">${DAY_LABELS[i]}</span>`).join('')}
       </div>
       <div class="schedule-actions">
+        <button type="button" class="btn-icon" data-action="voice" aria-label="${t('previewVoice')}" title="${t('previewVoice')}">
+          <i class="fas fa-volume-high" aria-hidden="true"></i>
+        </button>
         <button type="button" class="btn-icon btn-view" data-action="view" aria-label="View details">
           <i class="fas fa-eye" aria-hidden="true"></i>
         </button>
@@ -113,6 +167,11 @@ function renderScheduleList(schedules) {
   // Add event listeners
   container.querySelectorAll('.schedule-card').forEach(card => {
     const id = card.dataset.id;
+    card.querySelector('[data-action="voice"]')?.addEventListener('click', () => {
+      if (!speakDoseReminder(card.querySelector('.schedule-med strong')?.textContent, card.querySelector('.schedule-med small')?.textContent)) {
+        showToast(t('voiceUnavailable'), 'info');
+      }
+    });
     card.querySelector('[data-action="view"]')?.addEventListener('click', () => openScheduleDetail(id));
     card.querySelector('[data-action="log"]')?.addEventListener('click', () => openQuickLog(id));
     card.querySelector('[data-action="edit"]')?.addEventListener('click', () => openScheduleModal(id));
@@ -372,8 +431,10 @@ function initMedicationTracker() {
   const page = $('#pageTracker');
   if (!page || page.hidden) return;
 
-  // Load schedules
+  // Refresh data when the page is revisited, but only bind handlers once.
   loadSchedules();
+  if (trackerInitialized) return;
+  trackerInitialized = true;
 
   // Event listeners
   $('#addScheduleBtn')?.addEventListener('click', () => openScheduleModal());

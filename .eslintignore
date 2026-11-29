@@ -1,0 +1,7 @@
+node_modules/
+backend/venv/
+.venv/
+test-results/
+playwright-report/
+.pytest_cache/
+__pycache__/

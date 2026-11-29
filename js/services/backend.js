@@ -93,7 +93,8 @@ export async function login(email, password, totp) {
   loginAt = new Date().toISOString(); setSession(data); return data.user;
 }
 export async function register(name, email, password) {
-  const data = await api('/api/auth/register', { method: 'POST', body: { name, email, password }, auth: false });
+  // The registration UI checks the user's consent before calling this API.
+  const data = await api('/api/auth/register', { method: 'POST', body: { name, email, password, consent: true }, auth: false });
   loginAt = new Date().toISOString(); setSession(data); return data.user;
 }
 export async function logout() {

@@ -43,5 +43,5 @@ class ClinicalRulesEngine:
 
         return {
             "overallClinicalSeverity": highest_severity,
-            "findings": [f.model_dump() for f in findings]
+            "findings": findings
         }

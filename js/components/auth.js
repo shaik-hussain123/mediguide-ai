@@ -11,8 +11,11 @@ import * as store from '../utils/storage.js';
 import * as audit from '../utils/audit.js';
 import { currentLang, setLang } from '../i18n.js';
 import { KEYS, ADMIN_EMAILS } from '../config.js';
+import { readProfilePhoto, avatarMarkup } from '../utils/profilePhoto.js';
 
 const listeners = new Set();
+let pendingProfilePhoto = '';
+let profilePhotoChanged = false;
 export const onAuthChange = (fn) => { listeners.add(fn); fn(currentUser()); };
 const emit = () => listeners.forEach((fn) => fn(currentUser()));
 
@@ -24,7 +27,7 @@ export const serverMode = () => backend.isOnline();
 export const currentUser = () => (serverMode() ? backend.getUser() : localUser());
 export const loginTime = () => (serverMode() ? backend.getLoginAt() : store.get(KEYS.session, null)?.loginAt) || null;
 export const isAdmin = (u = currentUser()) => u?.role === 'admin';
-export const allUsers = () => users().map(({ id, name, email, role, created }) => ({ id, name, email, role, created }));
+export const allUsers = () => users().map(({ id, name, email, role, created, photo }) => ({ id, name, email, role, created, photo: photo || '' }));
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 const fails = new Map();
@@ -47,7 +50,7 @@ export async function register(input) {
   const user = {
     id: uid(), name, email, salt, hash: await hashPassword(input.password, salt),
     role: ADMIN_EMAILS.includes(email) ? 'admin' : 'user', created: new Date().toISOString(),
-    totpSecret: null, profile: { age: '', weight: '', conditions: '', allergies: '' }, abha: { number: '', address: '' },
+    totpSecret: null, profile: { age: '', weight: '', conditions: '', allergies: '' }, abha: { number: '', address: '' }, photo: '',
   };
   saveUsers([...users(), user]);
   store.set(KEYS.session, { userId: user.id, loginAt: new Date().toISOString() });
@@ -81,11 +84,12 @@ export async function updateProfile(patch) {
   if (weight !== '' && !(weight >= 1 && weight <= 300)) throw new Error('Weight must be between 1 and 300 kg.');
   const abha = { number: normaliseAbhaNumber(patch.abhaNumber), address: normaliseAbhaAddress(patch.abhaAddress) };
   const profile = { age, weight, conditions: String(patch.conditions || '').trim().slice(0, 200), allergies: String(patch.allergies || '').trim().slice(0, 200) };
+  const photoPatch = Object.hasOwn(patch, 'photo') ? { photo: patch.photo } : {};
   if (serverMode()) {
-    const { user } = await backend.api('/api/profile', { method: 'PUT', body: { ...profile, lang: currentLang(), abha } });
+    const { user } = await backend.api('/api/profile', { method: 'PUT', body: { ...profile, ...photoPatch, lang: currentLang(), abha } });
     backend.setUser(user);
   } else {
-    saveUsers(users().map((x) => (x.id === u.id ? { ...x, profile, abha } : x)));
+    saveUsers(users().map((x) => (x.id === u.id ? { ...x, ...photoPatch, profile, abha } : x)));
     audit.log('profile_updated');
   }
   emit();
@@ -136,6 +140,7 @@ function setBusy(btn, busy) {
 function renderSession(u) {
   $('#loginBtn').hidden = Boolean(u); $('#profileBtn').hidden = !u; $('#profileBtn').style.display = u ? '' : 'none';
   $('#profileBtnLabel').textContent = u ? u.name.split(' ')[0] : 'Profile';
+  $('#profileNavAvatar').innerHTML = avatarMarkup(u?.photo || '', u?.name || 'Guest', 'profile-avatar-image');
   $('#sessionUser').innerHTML = `<i class="fas fa-user-circle" aria-hidden="true"></i> ${u ? h(u.name) : 'Guest'}`;
   $('#lastLogin').textContent = u ? formatDate(loginTime()) : '—';
   $('#adminPanelBtn').hidden = !isAdmin(u);
@@ -144,7 +149,10 @@ function renderSession(u) {
 
 function fillProfile() {
   const u = currentUser(); if (!u) return;
-  $('#profileName').textContent = u.name; $('#profileEmail').textContent = u.email; $('#profileAvatar').textContent = u.name.trim()[0].toUpperCase();
+  $('#profileName').textContent = u.name; $('#profileEmail').textContent = u.email;
+  pendingProfilePhoto = u.photo || ''; profilePhotoChanged = false;
+  $('#profileAvatar').innerHTML = avatarMarkup(pendingProfilePhoto, u.name, 'profile-avatar-image');
+  $('#profilePhotoRemove').disabled = !pendingProfilePhoto;
   $('#profileAge').value = u.profile.age; $('#profileWeight').value = u.profile.weight;
   $('#profileConditions').value = u.profile.conditions; $('#profileAllergies').value = u.profile.allergies;
   $('#profileAbhaNumber').value = u.abha?.number || ''; $('#profileAbhaAddress').value = u.abha?.address || '';
@@ -177,9 +185,23 @@ export async function initAuth() {
     } catch (err) { showToast(err.message, 'error'); } finally { setBusy(btn, false); }
   });
   $('#oauthBtn').addEventListener('click', () => { location.href = '/api/auth/oauth/start'; });
+  $('#profilePhotoInput').addEventListener('change', async (event) => {
+    const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
+    if (!file) return;
+    try {
+      pendingProfilePhoto = await readProfilePhoto(file); profilePhotoChanged = true;
+      $('#profileAvatar').innerHTML = avatarMarkup(pendingProfilePhoto, currentUser()?.name, 'profile-avatar-image');
+      $('#profilePhotoRemove').disabled = false;
+    } catch (error) { showToast(error.message, 'error'); }
+  });
+  $('#profilePhotoRemove').addEventListener('click', () => {
+    pendingProfilePhoto = ''; profilePhotoChanged = true;
+    $('#profileAvatar').innerHTML = avatarMarkup('', currentUser()?.name, 'profile-avatar-image');
+    $('#profilePhotoRemove').disabled = true;
+  });
   $('#saveProfileBtn').addEventListener('click', async () => {
     try {
-      await updateProfile({ age: $('#profileAge').value, weight: $('#profileWeight').value, conditions: $('#profileConditions').value, allergies: $('#profileAllergies').value, abhaNumber: $('#profileAbhaNumber').value, abhaAddress: $('#profileAbhaAddress').value });
+      await updateProfile({ age: $('#profileAge').value, weight: $('#profileWeight').value, conditions: $('#profileConditions').value, allergies: $('#profileAllergies').value, abhaNumber: $('#profileAbhaNumber').value, abhaAddress: $('#profileAbhaAddress').value, ...(profilePhotoChanged ? { photo: pendingProfilePhoto } : {}) });
       showToast(serverMode() ? 'Profile saved.' : 'Profile saved on this device.', 'success'); fillProfile();
     } catch (err) { showToast(err.message, 'error'); }
   });

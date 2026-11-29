@@ -1,5 +1,6 @@
 // Run: npm test  (pure-logic checks: dataset integrity, search, prescription parser, rich-text escaping)
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as db from '../js/data/medicineDB.js';
 import { parsePrescription } from '../js/utils/rxParser.js';
 import { verifyTotp, generateSecret } from '../js/utils/totp.js';
@@ -54,27 +55,41 @@ const paracetamolDetails = renderMedicine(db.getById(1));
 assert.match(paracetamolDetails, /Schedule K entry — paracetamol tablets/, 'shows the limited Schedule K entry');
 assert.match(paracetamolDetails, /Check pack label/, 'does not treat a Schedule K entry as automatic OTC status');
 assert.doesNotMatch(paracetamolDetails, /CDSCO Approved|>OTC</, 'does not claim approval or blanket OTC status');
+assert.match(paracetamolDetails, /Times shown are examples only, not a fixed schedule/, 'labels PRN timeline slots as examples');
+assert.match(paracetamolDetails, /fa-clock slot-mark/, 'uses clock markers for as-needed dose times');
+assert.doesNotMatch(paracetamolDetails, /fa-check slot-mark/, 'does not imply scheduled doses for PRN medicine');
+const scheduledDetails = renderMedicine(db.getById(8));
+assert.match(scheduledDetails, /fa-check slot-mark/, 'keeps check markers for scheduled medicine');
 const unverifiedDetails = renderMedicine({ ...db.getById(1), indianRegulatory: null });
 assert.match(unverifiedDetails, /Schedule status not verified/, 'unknown products get an explicit status warning');
 assert.match(unverifiedDetails, /missing data does not mean a medicine is over the counter/);
 const dosageChart = renderDosageCharts(db.getById(1));
 assert.match(dosageChart, /Product strength:<\/strong> 650 mg per tablet/, 'shows known product strength without presenting it as a safe range');
 assert.match(dosageChart, /No verified adult dosage range is available/, 'missing dosage range is explicit');
-assert.match(dosageChart, /Confidence:<\/span>\s*<span class="evidence-value">Not assessed/, 'missing confidence is not shown as zero');
-assert.match(dosageChart, /Evidence Tier:<\/span>\s*<span class="evidence-value">Not assigned/, 'missing evidence tier is not shown as tier zero');
+assert.match(dosageChart, /No sourced pediatric range is available/, 'missing pediatric range has an explicit explanation');
+assert.match(dosageChart, /No matching dose-and-frequency assessment is available/, 'missing exposure estimate has an explicit explanation');
+assert.match(dosageChart, /Product strength is the amount in one tablet/, 'explains product strength versus dose');
+assert.doesNotMatch(dosageChart, /Evidence Source|Not provided|Not assessed|Not assigned|No linked dosage source/, 'hides empty evidence attribution');
 assert.doesNotMatch(dosageChart, /Min: 0 mg|Max: 0 mg|0%|Tier 0/, 'does not render zero placeholders as medical data');
 const sourcedDosageChart = renderDosageCharts({
-  ...db.getById(1), safe_min: 500, safe_max: 4000, sourceName: 'Product label',
+  ...db.getById(1), safe_min: 500, safe_max: 4000, pediatric_max: 200, sourceName: 'Product label',
   sourceUrl: 'https://example.com/label', confidenceScore: 80, evidenceTier: 2,
 });
 assert.match(sourcedDosageChart, /Min: 500 mg/, 'renders a range only when source metadata is present');
+assert.match(sourcedDosageChart, /Max: 200 mg/, 'renders a sourced pediatric range');
+assert.doesNotMatch(sourcedDosageChart, /No sourced pediatric range is available/, 'does not show unavailable status when pediatric range exists');
 assert.match(sourcedDosageChart, /href="https:\/\/example\.com\/label"/, 'links the dosage evidence source');
 const estimatedDosageChart = renderDosageCharts(db.getById(1), {
   medication: 'Dolo 650', dailyExposure: 1300, riskLevel: 'LOW',
 });
 assert.match(estimatedDosageChart, /1,300 mg\/day/, 'reads the server daily-exposure response');
+const footer = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+assert.match(footer, /Check the product\./, 'footer explains how to verify product details');
+assert.match(footer, /Images are sent to the configured local AI only after you choose Analyze/, 'footer explains when local image analysis runs');
 assert.match(estimatedDosageChart, /No rule triggered/, 'does not label a rule result as safe');
-assert.doesNotMatch(renderDosageCharts(db.getById(1), {
+const unrelatedAssessmentChart = renderDosageCharts(db.getById(1), {
   medication: 'Crocin 500', dailyExposure: 1300, riskLevel: 'LOW',
-}), /Estimated Daily Exposure/, 'does not attach another medicine assessment to this chart');
+});
+assert.match(unrelatedAssessmentChart, /No matching dose-and-frequency assessment/, 'explains why another medicine estimate is hidden');
+assert.doesNotMatch(unrelatedAssessmentChart, /1,300 mg\/day/, 'does not attach another medicine assessment to this chart');
 console.log(`OK: ${db.getAll().length} medicines, all checks passed`);

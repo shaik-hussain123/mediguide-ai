@@ -1,7 +1,17 @@
 from typing import Dict, Any, List
-from .models.safety import DosageRequest, PatientProfile, DosageAssessment, EvidenceAttribution
-from .clinical_rules.context import ClinicalContext
-from .clinical_rules.rule_engine import ClinicalRulesEngine
+try:
+    from .models.safety import DosageRequest, PatientProfile, DosageAssessment, EvidenceAttribution
+    from .clinical_rules.context import ClinicalContext
+    from .clinical_rules.rule_engine import ClinicalRulesEngine
+except (ImportError, ValueError):
+    try:
+        from backend.models.safety import DosageRequest, PatientProfile, DosageAssessment, EvidenceAttribution
+        from backend.clinical_rules.context import ClinicalContext
+        from backend.clinical_rules.rule_engine import ClinicalRulesEngine
+    except (ImportError, ValueError):
+        from models.safety import DosageRequest, PatientProfile, DosageAssessment, EvidenceAttribution
+        from clinical_rules.context import ClinicalContext
+        from clinical_rules.rule_engine import ClinicalRulesEngine
 
 class DosageSafetyEngine:
     def __init__(self):
@@ -26,27 +36,35 @@ class DosageSafetyEngine:
         notes: List[str] = []
         warnings: List[str] = []
 
-        safe_min = float(med_data.get("safe_min", 100.0))
-        safe_max = float(med_data.get("safe_max", 1000.0))
+        dose_verified = med_data.get("doseVerified", med_data.get("dose_verified", True)) is not False
+        if dose_verified:
+            safe_min = float(med_data.get("safe_min", 100.0))
+            safe_max = float(med_data.get("safe_max", 1000.0))
 
-        if daily_exposure > safe_max:
-            risk_level = "CRITICAL_REVIEW_REQUIRED"
-            warnings.append(f"Daily exposure ({daily_exposure}mg) exceeds maximum safe limit ({safe_max}mg).")
-        elif daily_exposure > (safe_max * 0.9):
-            risk_level = "HIGH_RISK"
-        elif daily_exposure > (safe_max * 0.75):
-            risk_level = "ELEVATED_RISK"
-        elif daily_exposure > (safe_max * 0.5):
-            risk_level = "CAUTION"
+            if daily_exposure > safe_max:
+                risk_level = "CRITICAL_REVIEW_REQUIRED"
+                warnings.append(f"Daily exposure ({daily_exposure}mg) exceeds maximum safe limit ({safe_max}mg).")
+            elif daily_exposure > (safe_max * 0.9):
+                risk_level = "HIGH_RISK"
+            elif daily_exposure > (safe_max * 0.75):
+                risk_level = "ELEVATED_RISK"
+            elif daily_exposure > (safe_max * 0.5):
+                risk_level = "CAUTION"
+            else:
+                risk_level = "INFORMATIONAL"
         else:
+            safe_min = None
+            safe_max = None
             risk_level = "INFORMATIONAL"
+            notes.append("No verified dosage reference range is available for this medicine.")
+            warnings.append("Daily exposure was not classified against an unverified dosage limit.")
 
         evidence = EvidenceAttribution(
-            sourceName=med_data.get("sourceName", "DailyMed"),
-            sourceUrl=med_data.get("sourceUrl", "https://dailymed.nlm.nih.gov"),
+            sourceName=med_data.get("sourceName", "DailyMed") if dose_verified else "Dosage data not verified",
+            sourceUrl=med_data.get("sourceUrl", "https://dailymed.nlm.nih.gov") if dose_verified else None,
             sourceVersion=med_data.get("sourceVersion", "2026.1"),
-            evidenceTier=med_data.get("evidenceTier", 1),
-            confidenceScore=med_data.get("confidenceScore", 95),
+            evidenceTier=med_data.get("evidenceTier", 1) if dose_verified else 4,
+            confidenceScore=med_data.get("confidenceScore", 95) if dose_verified else 0,
             retrievalDate=med_data.get("retrievalDate", "2026-11-14")
         )
 

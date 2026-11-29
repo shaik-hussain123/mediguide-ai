@@ -340,6 +340,34 @@ let byId = new Map();
 
 const norm = (s) => String(s ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 
+const SEARCH_TRANSLATIONS = new Map(Object.entries({
+  'बुखार': 'fever', 'बुखार की दवा': 'fever', 'ताप': 'fever', 'तापाची': 'fever',
+  'ज्वर': 'fever', 'ज्वरो': 'fever', 'ಜ್ವರ': 'fever', 'ಜ್ವರದ': 'fever', 'ಜ್ವರಕ್ಕೆ': 'fever',
+  'జ్వరం': 'fever', 'జ్వరానికి': 'fever', 'காய்ச்சல்': 'fever', 'காய்ச்சலுக்கு': 'fever',
+  'പനി': 'fever', 'പനിക്കുള്ള': 'fever', 'জ্বর': 'fever', 'জ্বরের': 'fever', 'તાવ': 'fever', 'તાવની': 'fever',
+  'सिरदर्द': 'headache', 'सिर दर्द': 'headache', 'डोकेदुखी': 'headache', 'डोकेदुखीसाठी': 'headache',
+  'ತಲೆನೋವು': 'headache', 'ತಲೆನೋವಿಗೆ': 'headache', 'తలనొప్పి': 'headache', 'తలనొప్పికి': 'headache',
+  'தலைவலி': 'headache', 'தலைவலிக்கு': 'headache', 'തലവേദന': 'headache', 'തലവേദനയ്ക്ക്': 'headache',
+  'মাথাব্যথা': 'headache', 'માથાનો દુખાવો': 'headache', 'માથાનો દુખાવો માટે': 'headache',
+  'पैरासिटामोल': 'paracetamol', 'ಪ್ಯಾರಾಸಿಟಮಾಲ್': 'paracetamol', 'పారాసిటమాల్': 'paracetamol',
+  'பாராசிட்டமால்': 'paracetamol', 'പാരസെറ്റമോൾ': 'paracetamol', 'প্যারাসিটামল': 'paracetamol', 'પેરાસિટામોલ': 'paracetamol',
+}));
+const SEARCH_STOP_WORDS = new Set(['medicine', 'medicines', 'tablet', 'tablets', 'drug', 'दवा', 'दवाई', 'की', 'का', 'के', 'गोली', 'औषधि', 'ಮದ್ದು', 'ಔಷಧಿ', 'మందు', 'మాత్ర', 'மருந்து', 'மாத்திரை', 'ওষুধ', 'ঔষধ', 'દવા']);
+
+function normalizeSearchQuery(query) {
+  let value = String(query || '').toLowerCase().trim();
+  for (const [source, target] of [...SEARCH_TRANSLATIONS].sort((a, b) => b[0].length - a[0].length)) value = value.replaceAll(source, target);
+  return value.split(/\s+/).filter((token) => !SEARCH_STOP_WORDS.has(token)).join(' ');
+}
+
+// Imported catalog files can contain repeated filler rows. Keep equivalent pack
+// records once so search results and the medicine count reflect real entries.
+function medicineKey(m) {
+  return [m.name, m.generic, m.mg, m.form, m.mfg]
+    .map((value) => norm(value).trim().replace(/\s+/g, ''))
+    .join('|');
+}
+
 function prepare(m, ov = {}) {
   const rec = { unit: 'mg', symptoms: [], uses: [], alternatives: [], cautions: [], schedule: [], stores: ALL_STORES, tier: m.rx ? 'prescription' : 'routine', ...m };
   if (Array.isArray(ov[m.id]?.uses)) rec.uses = ov[m.id].uses;
@@ -367,7 +395,15 @@ export async function loadExtra(url = 'data/medicines.json') {
     const extra = await res.json();
     if (!Array.isArray(extra)) return 0;
     const known = new Set(SEED.map((m) => m.id));
-    const clean = extra.filter((m) => m && m.id != null && !known.has(m.id) && m.name && m.mfg && m.dose && m.category && m.cdscoApproved !== false);
+    const seenMedicines = new Set(SEED.map(medicineKey));
+    const clean = extra.filter((m) => {
+      if (!m || m.id == null || known.has(m.id) || !m.name || !m.mfg || !m.dose || !m.category || m.cdscoApproved === false) return false;
+      const key = medicineKey(m);
+      if (seenMedicines.has(key)) return false;
+      known.add(m.id);
+      seenMedicines.add(key);
+      return true;
+    });
     if (clean.length) build([...SEED, ...clean]);
     return clean.length;
   } catch { return 0; }
@@ -419,7 +455,7 @@ export const getCompany = (name) => companies().find((c) => c.name === name);
  * description and symptoms. Every word of the query must match somewhere. Ranked: name hits first.
  */
 export function search(query = '', { category = '', company = '' } = {}) {
-  const tokens = norm(query).split(/\s+/).filter(Boolean);
+  const tokens = norm(normalizeSearchQuery(query)).split(/\s+/).filter(Boolean);
   const scored = [];
   for (const m of medicines) {
     if (category && m.category !== category) continue;
@@ -438,6 +474,20 @@ export function search(query = '', { category = '', company = '' } = {}) {
   }
   if (!tokens.length) return scored.map(([, m]) => m);          // browsing: keep curated dataset order
   return scored.sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name)).map(([, m]) => m);
+}
+
+/** Conservative local knowledge fallback: find catalog entries mentioned by name, ingredient or symptom. */
+export function findRelevantMedicines(query = '') {
+  const value = norm(normalizeSearchQuery(query));
+  if (!value) return [];
+  const matches = medicines.filter((medicine) => {
+    const exactTerms = [medicine.name, medicine.generic, ...(medicine.symptoms || [])].filter(Boolean);
+    return exactTerms.some((term) => {
+      const normalized = norm(term);
+      return value.includes(normalized) || normalized.includes(value);
+    });
+  });
+  return matches.slice(0, 5);
 }
 
 export { SLOTS };

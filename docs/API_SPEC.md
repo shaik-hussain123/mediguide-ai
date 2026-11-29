@@ -14,11 +14,11 @@
 
 | Endpoint | Method | Description | Auth Required |
 | :--- | :--- | :--- | :--- |
-| `/api/admin/ai` | PUT | Save/remove the Gemini API key and AI model | Admin |
+| `/api/admin/ai` | PUT | Configure the Ollama model for AI responses | Admin |
 | `/api/admin/oauth` | GET | Read OAuth credential status and callback URL (never returns secrets) | Admin |
 | `/api/admin/oauth` | PUT | Save/remove Google OAuth client credentials and callback URL | Admin |
 
-The Gemini API key is required for the AI assistant. Google OAuth credentials are optional and enable Google sign-in. Nearby location uses browser geolocation, OpenStreetMap tiles, and Overpass; these do not require API keys.
+Ollama runs locally and requires no API key. Google OAuth credentials are optional and enable Google sign-in. Nearby location uses browser geolocation, OpenStreetMap tiles, and Overpass; these do not require API keys.
 
 ## Medication Tracker Endpoints
 
@@ -40,6 +40,27 @@ The health summary covers the most recent 30 days of dose logs. An adherence val
 Share links show only the selected sections, expire after 24 hours, and can be revoked by the patient. The token is returned only when the link is created; the database stores its hash and an encrypted report snapshot. Anyone with the link can view it until it expires or is revoked.
 
 Nearby healthcare searches use a public OpenStreetMap Overpass instance, with `overpass.private.coffee` as a failover when the primary is busy. Results are cached for five minutes and requests are limited per client IP. The selected location may be sent to either instance.
+
+## Live Admin Analytics
+
+| Endpoint | Method | Description | Auth Required |
+| :--- | :--- | :--- | :--- |
+| `/api/analytics` | GET | Analytics summary with empty-data defaults; `?event=refresh` records a refresh | Admin |
+| `/api/analytics/users` | GET | Top active users (compatibility route) | Admin |
+| `/api/analytics/adr` | GET | ADR severity totals (compatibility route) | Admin |
+| `/api/analytics/adherence` | GET | Taken, missed, skipped, and adherence percentage (compatibility route) | Admin |
+| `/api/analytics/searches` | GET | Top medicines by aggregate search count (compatibility route) | Admin |
+| `/api/admin/analytics` | GET | MongoDB KPI totals and adherence rate; `?event=refresh` records a refresh rather than a dashboard view | Admin |
+| `/api/admin/analytics/users` | GET | Top 10 active users by audit-log activity | Admin |
+| `/api/admin/analytics/adr` | GET | ADR report totals grouped by severity | Admin |
+| `/api/admin/analytics/adherence` | GET | Taken, missed, skipped, and adherence percentage | Admin |
+| `/api/admin/analytics/searches` | GET | Top 10 medicines by aggregate search count | Admin |
+| `/api/admin/analytics/export` | POST | Audit an analytics CSV export | Admin |
+| `/api/analytics/medicine-search` | POST | Record an aggregate search term without account or IP | No |
+
+Analytics reads the established MongoDB collections and supports `analysis_logs`, `medicine_scans`, `scan_history`, `recent_searches`, `user_activity`, and `analytics` as optional sources. Missing collections return empty counts and arrays; connection and aggregation failures are logged, and route responses include availability diagnostics. Configure `MONGODB_URI` and `DATABASE_NAME` in the project-root `.env` for local Node development, or in the Node service environment in production. `MONGODB_URL` is a compatibility alias; legacy `MONGO_URI` is used only as a production fallback. The existing Node admin authentication remains in force (401 unauthenticated, 403 non-admin).
+
+Search terms are lowercased and stored as `MEDICINE_SEARCH` audit records with the actor set to `aggregate`, without a user identifier or IP. Admin views, refreshes, and exports are stored in `audit_logs` as `analytics_dashboard_view`, `analytics_refresh`, and `analytics_export`. The dashboard refreshes its analytics data every 30 seconds without reloading the page.
 
 ## Appointments and Doctor Accounts
 
@@ -79,8 +100,8 @@ Doctors can view all appointments, as configured, but can change status only for
 | :--- | :--- | :--- | :--- |
 | `/api/emergency/profile` | POST | Save emergency profile | Yes |
 | `/api/emergency/profile` | GET | Get emergency profile | Yes |
-| `/api/emergency/qr` | GET | Generate emergency QR | Yes |
-| `/api/emergency/view/{email}` | GET | Public emergency view | No |
+| `/api/emergency/qr` | GET | Generate a 30-day emergency QR link; regenerating replaces the previous bearer token | Yes |
+| `/api/emergency/view/{token}` | GET | Read the emergency summary through the opaque QR token (no email-based lookup) | No; token required |
 
 ## Health & Places Endpoints
 

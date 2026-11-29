@@ -957,27 +957,24 @@
     "tier": "prescription",
     "img": "\ud83d\udc8a",
     "ageGroup": "Adult",
-    "description": "Used as Antiplatelet / NSAID. Evidence-based safety thresholds included in database.",
+    "description": "Aspirin 75 mg tablet. A verified dose schedule for this exact product is not available in this catalogue.",
     "symptoms": [
       "antiplatelet / nsaid"
     ],
-    "dose": "Safe max daily dose: 325.0mg.",
-    "pills": 1,
-    "schedule": [
-      "morning"
-    ],
+    "doseVerified": false,
+    "dose": "Dose schedule not verified for this exact product. Follow its current package directions and your prescriber's instructions.",
+    "pills": null,
+    "schedule": [],
     "prn": false,
     "meal": "any",
-    "frequency": "As prescribed",
+    "frequency": "Not verified",
     "byAge": {
-      "child": "Pediatric max: 0.0mg.",
-      "adult": "Safe max: 325.0mg.",
-      "senior": "Use with caution."
+      "child": "No pediatric dose is established by this catalogue entry. Ask a clinician.",
+      "adult": "Dose schedule not verified for this exact product. Follow its current package directions and your prescriber's instructions.",
+      "senior": "Dose schedule not verified for this exact product. Ask a doctor or pharmacist before use."
     },
     "cautions": [
-      "Pregnancy category: D",
-      "Renal adjustment: True",
-      "Hepatic adjustment: True"
+      "The exact product's directions and patient-specific suitability are not verified here. Check the package and ask a pharmacist or prescriber."
     ],
     "stores": [
       "1mg",

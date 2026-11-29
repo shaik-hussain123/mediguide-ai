@@ -1,15 +1,20 @@
 /**
- * @file Application constants (SRS §6.2 config.js).
+ * @file Application constants (SRS §6.2 - configuration and model settings).
  * Nothing here is secret. API keys live in localStorage only (FR-9).
  */
 export const APP = { name: 'MediGuide AI', version: '1.0.0' };
 
 export const DISCLAIMER = 'This is informational only. Consult a doctor.';
 
-/** Gemini REST settings. Model names change often: the first working one in the chain is used. */
-export const GEMINI = {
-  endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
-  models: ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'],
+/** Ollama REST settings. Model names change often: the first working one in the chain is used. */
+export const OLLAMA = {
+  endpoint: 'http://localhost:11434',
+  models: [
+    'llava:latest',
+    'llama3.2:latest',
+  ],
+  visionModel: 'qwen3-vl:4b',
+  visionFallbackModels: ['llava:latest'],
   maxOutputTokens: 1024,
   temperature: 0.3,
   historyTurns: 8,
@@ -46,13 +51,14 @@ export const KEYS = {
   scans: 'mg_scan_log',
   audit: 'mg_audit',
   lang: 'mg_lang',
+  theme: 'mg_theme',
   reminders: 'mg_reminders',
   hasSession: 'mg_has_session',
   medOverrides: 'mg_med_overrides',   // admin-edited "commonly used for" lists
 };
 
 /** Demo-only: registering with one of these emails grants the admin dashboard (SRS §8.2 "Admin (future)"). */
-export const ADMIN_EMAILS = ['admin@mediguide.in'];
+export const ADMIN_EMAILS = ['admin@mediguide.ai'];
 
 /**
  * FR-5.1 verified stores. `url(q)` builds the store search link (FR-5.2).

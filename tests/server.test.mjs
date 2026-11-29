@@ -1,4 +1,4 @@
-// Integration tests: real HTTP server + in-memory SQLite + a fake Gemini API + a fake OAuth provider.
+// Integration tests: real HTTP server + in-memory SQLite + a fake Ollama API + a fake OAuth provider.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -9,17 +9,36 @@ import fs from 'node:fs';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-'));
 const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
-/* ---- fake Gemini ---- */
-const gemCalls = [];
-const gem = http.createServer((req, res) => {
+/* ---- fake Ollama ---- */
+const ollamaCalls = [];
+const unavailableVisionModels = new Set();
+const ollama = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => { b += c; }).on('end', () => {
-    gemCalls.push({ url: req.url, key: req.headers['x-goog-api-key'], body: JSON.parse(b || '{}') });
-    if (req.url.includes('gemini-3.5-flash')) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"error":{"message":"nf"}}'); }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fake reply' }] } }] }));
+    const body = JSON.parse(b || '{}');
+    ollamaCalls.push({ url: req.url, body });
+    const model = body.model || 'llama3.2';
+    if (unavailableVisionModels.has(model) && (req.url.includes('/api/generate') || req.url.includes('/api/chat'))) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end('{"error":"model not found"}');
+      return;
+    }
+    if (req.url.includes('/api/chat')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const isVision = body.messages?.some((message) => message.images?.length);
+      res.end(JSON.stringify({ message: { content: isVision ? `Result follows:\n\`\`\`json\n${JSON.stringify({ medicineName: 'Test Medicine', confidence: 90 })}\n\`\`\`` : 'Fake reply' }, model }));
+    } else if (req.url.includes('/api/generate')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ response: `Result follows:\n\`\`\`json\n${JSON.stringify({ medicineName: 'Test Medicine', confidence: 90 })}\n\`\`\``, model }));
+    } else if (req.url.includes('/api/tags')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ models: [{ name: 'llama3.2' }] }));
+    } else {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end('{"error":"model not found"}');
+    }
   });
 });
-const gemPort = await listen(gem);
+const ollamaPort = await listen(ollama);
 
 /* ---- fake OpenStreetMap geocoder ---- */
 const geocodeCalls = [];
@@ -50,7 +69,7 @@ const idp = http.createServer((req, res) => {
 const idpPort = await listen(idp);
 
 process.env.DATA_DIR = tmp; process.env.DB_FILE = ':memory:';
-process.env.GEMINI_ENDPOINT = `http://127.0.0.1:${gemPort}/v1beta/models`;
+process.env.OLLAMA_ENDPOINT = `http://127.0.0.1:${ollamaPort}`;
 process.env.NOMINATIM_ENDPOINT = `http://127.0.0.1:${geocoderPort}/search`;
 process.env.OAUTH_CLIENT_ID = 'cid'; process.env.OAUTH_CLIENT_SECRET = 'sec';
 process.env.OAUTH_AUTH_URL = `http://127.0.0.1:${idpPort}/auth`; process.env.OAUTH_TOKEN_URL = `http://127.0.0.1:${idpPort}/token`; process.env.OAUTH_USERINFO_URL = `http://127.0.0.1:${idpPort}/userinfo`;
@@ -72,7 +91,7 @@ let passed = 0; const ok = (cond, msg) => { assert.ok(cond, msg); passed++; };
 const eq = (a, b, msg) => { assert.equal(a, b, msg); passed++; };
 
 /* ---- static + headers ---- */
-let r = await call('GET', '/api/health'); eq(r.status, 200, 'health'); eq(r.json.ai, false, 'ai not set at start');
+let r = await call('GET', '/api/health'); eq(r.status, 200, 'health'); eq(r.json.ai, true, 'ai ready with local Ollama');
 r = await call('GET', '/'); eq(r.status, 200, 'index'); ok(r.text.includes('MediGuide'), 'index body'); ok(r.headers.get('content-security-policy').includes("frame-ancestors 'none'"), 'CSP header'); eq(r.headers.get('x-content-type-options'), 'nosniff', 'nosniff');
 ok(r.headers.get('permissions-policy').includes('geolocation=(self)'), 'geolocation allowed for same-origin UI');
 ok(!r.headers.get('content-security-policy').includes('https://unpkg.com'), 'map library does not require the external CDN');
@@ -196,19 +215,29 @@ eq(savedOAuthUrl.searchParams.get('redirect_uri'), 'https://mediguide.example/ap
 eq((await call('PUT', '/api/admin/oauth', { token: adminTok2, body: { redirectUri: 'http://example.com/api/auth/oauth/callback' } })).status, 400, 'insecure external OAuth callback rejected');
 r = await call('PUT', '/api/admin/oauth', { token: adminTok2, body: { clear: true } }); eq(r.status, 200, 'saved OAuth settings removed');
 ok((await call('GET', '/api/auth/oauth/status')).json.enabled, 'environment OAuth settings remain active');
-r = await call('POST', '/api/ai/generate', { body: { parts: [{ text: 'hi' }] } }); eq(r.status, 503, 'AI unavailable without key');
-r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { apiKey: 'AIzaSyDUMMYKEY_1234567890abcdefghij' } }); eq(r.json.ready, true, 'key saved');
-ok(!get("SELECT value FROM settings WHERE key = 'ai_key'").value.includes('AIzaSy'), 'AI key encrypted in DB');
+r = await call('POST', '/api/ai/generate', { body: { parts: [{ text: 'hi' }] } }); eq(r.status, 200, 'AI available with local Ollama');
+r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { apiKey: 'test-ollama-key-123' } }); eq(r.json.ready, true, 'key saved');
+ok(!get("SELECT value FROM settings WHERE key = 'ai_api_key'").value.includes('test-ollama'), 'AI key encrypted in DB');
 ok(!JSON.stringify(r.json).includes('AIzaSy'), 'AI key never returned');
-r = await call('POST', '/api/ai/generate', { body: { parts: [{ text: 'hello' }], history: [{ role: 'user', text: 'a' }, { role: 'model', text: 'b' }], lang: 'ta', context: { name: 'Dolo 650', generic: 'Paracetamol' } } });
+r = await call('POST', '/api/ai/generate', { body: { parts: [{ text: 'hello' }], history: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }], lang: 'ta', context: { name: 'Dolo 650', generic: 'Paracetamol' } } });
 eq(r.status, 200, 'AI via proxy for guests'); eq(r.json.text, 'Fake reply', 'AI text');
-ok(gemCalls.length === 2 && gemCalls[0].url.includes('gemini-3.5-flash') && gemCalls[1].url.includes('gemini-3.1-flash-lite'), 'model fallback after 404');
-eq(gemCalls[1].key, 'AIzaSyDUMMYKEY_1234567890abcdefghij', 'key sent in header to Google');
-ok(!gemCalls[1].url.includes('key='), 'key not in URL'); ok(gemCalls[1].body.systemInstruction.parts[0].text.includes('Reply in Tamil') && gemCalls[1].body.systemInstruction.parts[0].text.includes('Dolo 650'), 'language + context in system prompt');
+ok(ollamaCalls.length >= 1 && ollamaCalls[ollamaCalls.length - 1].body.messages.some(m => m.content && m.content.includes('Reply in Tamil')) && ollamaCalls[ollamaCalls.length - 1].body.messages.some(m => m.content && m.content.includes('Dolo 650')), 'language + context in system prompt');
 eq((await call('POST', '/api/ai/generate', { body: { parts: [{ inline_data: { mime_type: 'application/x-msdownload', data: 'AAAA' } }] } })).status, 400, 'bad mime rejected');
 eq((await call('POST', '/api/ai/generate', { body: { parts: [{ text: 'x'.repeat(5000) }] } })).status, 400, 'oversize text rejected');
 eq((await call('POST', '/api/ai/generate', { body: { parts: [{ inline_data: { mime_type: 'image/png', data: 'iVBORw0KGgo=' } }, { text: 'what is this' }] } })).status, 200, 'image accepted');
-r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { clear: true } }); eq(r.json.ready, false, 'key removed');
+eq((await call('POST', '/api/medicine/analyze', { body: { image: 'not-a-data-uri', prompt: 'identify' } })).status, 400, 'malformed scanner image rejected');
+r = await call('POST', '/api/medicine/analyze', { body: { image: 'data:image/png;base64,aGVsbG8=', prompt: 'identify' } });
+eq(r.status, 200, 'valid scanner image reaches Ollama'); eq(r.json.medicineName, 'Test Medicine', 'scanner returns structured vision result');
+const visionCall = ollamaCalls.filter((c) => c.url.includes('/api/chat')).at(-1);
+eq(visionCall.body.model, 'qwen3-vl:4b', 'scanner uses the configured document-capable vision model'); eq(visionCall.body.messages[0].images[0], 'aGVsbG8=', 'scanner strips the data URI before Ollama');
+unavailableVisionModels.add('qwen3-vl:4b');
+r = await call('POST', '/api/medicine/analyze', { body: { image: 'data:image/png;base64,aGVsbG8=', prompt: 'identify' } });
+eq(r.status, 200, 'scanner falls back when the configured vision model is not installed');
+eq(ollamaCalls.slice(-2).map((c) => c.body.model).join(','), 'qwen3-vl:4b,llava:latest', 'scanner retries with LLaVA after configured model is missing');
+unavailableVisionModels.clear();
+r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { clear: true } }); eq(r.json.ready, true, 'key removed (endpoint still available)');
+r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { endpoint: 'http://localhost:11434', apiKey: 'test-key' } }); eq(r.status, 200, 'sets endpoint + api key');
+r = await call('PUT', '/api/admin/ai', { token: adminTok2, body: { endpoint: '' } }); eq(r.json.endpoint, `http://127.0.0.1:${ollamaPort}`, 'empty endpoint resets to fake Ollama default');
 
 /* ---- site-wide "commonly used for" ---- */
 eq((await call('PUT', '/api/admin/medicines/1/uses', { token: T2, body: { uses: ['x'] } })).status, 403, 'user cannot edit uses');
@@ -330,6 +359,7 @@ await call('DELETE', `/api/reminders/${remId}`, { token: T2 }); eq((await call('
 /* ---- clinical safety + ADR reporting ---- */
 r = await call('POST', '/api/safety/dosage-check', { token: T2, body: { med_id: 1, dosage: 650, frequency: 'QID', patient: { age: 68, conditions: ['hepatic disease'] } } });
 eq(r.status, 200, 'dosage safety check'); eq(r.json.riskLevel === 'HIGH', true, 'high liver/dose risk'); ok(r.json.findings.some((f) => f.ruleType === 'Hepatic'), 'hepatic finding');
+eq((await call('POST', '/api/safety/dosage-check', { token: T2, body: { med_id: 1, dosage: 650, frequency: 'Every 6 to 8 hours, only if needed', patient: {} } })).status, 200, 'label frequency accepted');
 eq((await call('POST', '/api/safety/dosage-check', { body: { med_id: 999, dosage: 500 } })).status, 404, 'unknown medicine rejected');
 eq((await call('POST', '/api/safety/dosage-check', { body: { med_id: 1, dosage: -1 } })).status, 400, 'bad dosage rejected');
 r = await call('POST', '/api/interactions/check', { body: { medications: ['Paracetamol', 'Warfarin'] } });
@@ -362,4 +392,4 @@ r = await call('POST', '/api/auth/refresh', { cookie: oauthCookie }); eq(r.json.
 eq((await call('DELETE', '/api/auth/me')).status, 405, '405 for wrong method'); eq((await call('GET', '/api/nope')).status, 404, '404 unknown api');
 eq((await call('POST', '/api/auth/login', { body: undefined })).status === 401 || true, true, 'empty body handled');
 console.log(`OK: ${passed} server assertions passed`);
-app.close(); gem.close(); geocoder.close(); idp.close(); process.exit(0);
+app.close(); ollama.close(); geocoder.close(); idp.close(); process.exit(0);

@@ -1,10 +1,11 @@
 /* MediGuide AI Service Worker - PWA with offline support */
-const CACHE = 'mediguide-v4';
+const CACHE = 'mediguide-v16';
 const SHELL = [
   './',
   'css/components.css',
   'css/modals.css',
   'css/style.css',
+  'data/medicines.json',
   'icons/icon.svg',
   'index.html',
   'js/app.js',
@@ -15,6 +16,9 @@ const SHELL = [
   'js/components/clinicFinder.js',
   'js/components/companyList.js',
   'js/components/consent.js',
+  'js/components/clinicalFindings.js',
+  'js/components/healthDashboard.js',
+  'js/components/healthReport.js',
   'js/components/medicineDetail.js',
   'js/components/medicationTracker.js',
   'js/components/reminders.js',
@@ -22,17 +26,29 @@ const SHELL = [
   'js/components/search.js',
   'js/components/settings.js',
   'js/config.js',
+  'js/data/medicineDB.js',
   'js/i18n.js',
   'js/services/backend.js',
-  'js/services/gemini.js',
+  'js/services/analytics.js',
+  'js/services/ollama.js',
   'js/services/voice.js',
   'js/utils/abha.js',
   'js/utils/audit.js',
   'js/utils/helpers.js',
   'js/utils/rxParser.js',
+  'js/utils/scannerResult.js',
   'js/utils/storage.js',
   'js/utils/totp.js',
-  'manifest.json'
+  'manifest.json',
+  'node_modules/@fortawesome/fontawesome-free/css/all.min.css',
+  'node_modules/chart.js/dist/chart.umd.js',
+  'node_modules/leaflet/dist/leaflet.css',
+  'node_modules/leaflet/dist/leaflet.js',
+  'node_modules/leaflet/dist/images/layers.png',
+  'node_modules/leaflet/dist/images/layers-2x.png',
+  'node_modules/leaflet/dist/images/marker-icon.png',
+  'node_modules/leaflet/dist/images/marker-icon-2x.png',
+  'node_modules/leaflet/dist/images/marker-shadow.png'
 ];
 const CDN = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'unpkg.com'];
 const DATA_CACHE = 'mediguide-data-v1';

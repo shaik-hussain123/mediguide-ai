@@ -30,17 +30,41 @@ class TestDatabaseSchema(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         """Set up test database."""
-        self.client = AsyncIOMotorClient(MONGODB_URL)
+        self.client = None
+        self.db = None
+        database_tests = {
+            "test_initialize_collections",
+            "test_initialize_indexes",
+            "test_initialize_database_full",
+            "test_run_migrations",
+            "test_validate_all_documents",
+        }
+        if self._testMethodName not in database_tests:
+            return
+
+        self.client = AsyncIOMotorClient(
+            MONGODB_URL,
+            serverSelectionTimeoutMS=500,
+            connectTimeoutMS=500,
+        )
         self.db = self.client[DATABASE_NAME]
-        # Clean up test collections
-        await self.db["users"].delete_many({})
-        await self.db["medications"].delete_many({})
+        try:
+            await self.client.admin.command("ping")
+            # Clean only the isolated test database.
+            await self.db["users"].delete_many({})
+            await self.db["medications"].delete_many({})
+        except Exception as error:
+            self.client.close()
+            self.client = None
+            self.db = None
+            self.skipTest(f"MongoDB integration tests require a local test server: {error.__class__.__name__}")
 
     async def asyncTearDown(self):
         """Clean up after tests."""
-        await self.db["users"].delete_many({})
-        await self.db["medications"].delete_many({})
-        self.client.close()
+        if self.db is not None:
+            await self.db["users"].delete_many({})
+            await self.db["medications"].delete_many({})
+            self.client.close()
 
     async def test_initialize_collections(self):
         """Test collection creation."""

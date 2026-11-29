@@ -30,3 +30,27 @@ def test_frequency_calculation():
     engine = DosageSafetyEngine()
     assert engine.calculate_daily_exposure(500, "BD") == 1000
     assert engine.calculate_daily_exposure(500, "TDS") == 1500
+
+def test_unverified_dose_range_is_not_used_for_risk_classification():
+    engine = DosageSafetyEngine()
+    request = DosageRequest(
+        med_id=23, dosage=500, unit="mg", frequency="OD",
+        route="oral", patient=None,
+    )
+    assessment = engine.evaluate(request, {
+        "name": "Aspirin",
+        "doseVerified": False,
+        "safe_min": 75.0,
+        "safe_max": 325.0,
+        "sourceName": "Dosage data not verified",
+        "sourceUrl": "",
+        "evidenceTier": 4,
+        "confidenceScore": 0,
+    })
+
+    assert assessment.risk_level == "INFORMATIONAL"
+    assert assessment.reference_min is None
+    assert assessment.reference_max is None
+    assert assessment.evidence.sourceName == "Dosage data not verified"
+    assert assessment.evidence.confidenceScore == 0
+    assert any("not classified" in warning for warning in assessment.warnings)

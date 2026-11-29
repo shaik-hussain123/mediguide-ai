@@ -5,18 +5,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description"
-        content="MediGuide AI – India's trusted CDSCO-approved smart medicine assistant powered by Gemini AI." />
-    <!-- Content-Security-Policy: scripts only from this origin; Gemini API + CDN fonts/icons allowed -->
+        content="MediGuide AI – India's trusted CDSCO-approved smart medicine assistant powered by local AI." />
+    <!-- Content-Security-Policy: scripts only from this origin; Ollama + CDN fonts/icons allowed -->
     <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org; media-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com; base-uri 'self'; form-action 'none'; object-src 'none';" />
+        content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org; media-src 'self' blob:; connect-src 'self' http://localhost:11434; base-uri 'self'; form-action 'none'; object-src 'none';" />
     <meta name="theme-color" content="#0a6c8f" />
     <link rel="manifest" href="manifest.json" />
     <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
     <title>MediGuide AI · Smart Medicine Assistant</title>
 
     <!-- Icons & Fonts -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    <link rel="stylesheet" href="node_modules/@fortawesome/fontawesome-free/css/all.min.css" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Kannada:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap"
         rel="stylesheet" />
 
     <!-- Leaflet for maps -->
@@ -43,10 +43,56 @@
         </button>
     </div>
 
-    <div class="app-wrapper">
+    <div class="app-frame" id="appFrame">
+        <aside class="app-sidebar" id="appSidebar" aria-label="MediGuide navigation">
+            <a class="sidebar-brand" href="/" aria-label="MediGuide AI home">
+                <span class="sidebar-brand-mark"><i class="fas fa-heartbeat" aria-hidden="true"></i></span>
+                <span class="sidebar-brand-copy">MediGuide <b>AI</b><small data-i18n="sidebarTagline">Healthcare platform</small><em>v1.0</em></span>
+            </a>
+            <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" type="button" aria-label="Collapse navigation" aria-pressed="false" title="Collapse navigation"><i class="fas fa-angles-left" aria-hidden="true"></i></button>
+            <section class="sidebar-profile" aria-label="Account profile">
+                <button class="sidebar-profile-action" type="button" data-ui-action="profile" aria-label="Open account profile">
+                    <span class="sidebar-avatar" id="sidebarAvatar" aria-hidden="true"><span>G</span></span>
+                    <span class="sidebar-profile-copy"><strong id="sidebarUserName">Welcome to MediGuide</strong><small id="sidebarUserRole">Sign in for your care workspace</small></span>
+                    <i class="fas fa-chevron-right sidebar-profile-chevron" aria-hidden="true"></i>
+                </button>
+                <span class="sidebar-presence"><i aria-hidden="true"></i><span id="sidebarPresence">Guest access</span></span>
+            </section>
+            <section class="sidebar-health-card" aria-label="Quick health overview">
+                <div class="sidebar-health-heading"><span>Today’s health</span><i class="fas fa-heart-pulse" aria-hidden="true"></i></div>
+                <div class="sidebar-health-stats">
+                    <button type="button" data-ui-action="safety" title="Open safety review"><small>Safety</small><strong id="sidebarSafetyScore">—</strong></button>
+                    <button type="button" data-home-page="pageReminders" title="Open reminders"><small>Next dose</small><strong id="sidebarNextDose">—</strong></button>
+                    <button type="button" data-home-page="pageReminders" title="Open reminders"><small>Active reminders</small><strong id="sidebarActiveReminders">—</strong></button>
+                </div>
+                <p id="sidebarHealthNote">Your care summary uses your recorded medication data.</p>
+            </section>
+            <div id="sidebarNavigationMount"></div>
+            <div class="sidebar-kicker" data-i18n="sidebarWorkspace">QUICK SETTINGS</div>
+            <div class="nav-buttons sidebar-tools" aria-label="Preferences and account tools">
+                <button class="nav-btn" id="elderlyToggle" aria-pressed="false" title="Toggle Elderly-Friendly Mode"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span class="btn-label" data-i18n="elderly">Elderly Mode</span></button>
+                <label class="nav-select" for="langSelect"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg><span data-i18n="language">Language</span><select id="langSelect" aria-label="Language"></select></label>
+                <button class="nav-btn" id="voiceModeBtn" aria-pressed="false" title="Voice mode: answers are read aloud"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13v-2a8 8 0 0 1 16 0v2M4 12h3v7H6a2 2 0 0 1-2-2v-5Zm16 0h-3v7h1a2 2 0 0 0 2-2v-5ZM17 19a5 5 0 0 1-5 2"/></svg><span class="btn-label" data-i18n="voiceMode">Voice Mode</span></button>
+                <button class="nav-btn" id="installBtn" hidden title="Install MediGuide AI"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span class="btn-label" data-i18n="install">Install App</span></button>
+                <button class="nav-btn" id="aboutBtn" title="About MediGuide"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg><span class="btn-label" data-i18n="about">Help &amp; about</span></button>
+                <button class="nav-btn" id="settingsBtn" title="Settings"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span class="btn-label" data-i18n="settings">Settings</span></button>
+                <button class="nav-btn topbar-icon-btn" id="notificationsBtn" type="button" title="Open reminders" aria-label="Open reminders"><i class="fas fa-bell" aria-hidden="true"></i><span class="btn-label" data-i18n="navNotifications">Notifications</span><span class="sidebar-count-badge" id="sidebarNotificationCount" hidden></span></button>
+                <button class="nav-btn topbar-icon-btn" id="themeToggle" type="button" aria-label="Switch to dark mode" aria-pressed="false" title="Toggle dark mode"><i class="fas fa-moon" id="themeToggleIcon" aria-hidden="true"></i><span class="btn-label" data-i18n="navDarkMode">Dark mode</span></button>
+                <button class="nav-btn" id="profileBtn" title="My Profile" style="display:none"><span class="profile-nav-avatar" id="profileNavAvatar" aria-hidden="true"><i class="fas fa-user"></i></span><span class="btn-label" id="profileBtnLabel">Profile</span></button>
+                <button class="nav-btn primary" id="loginBtn" title="Login / Register"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg><span class="btn-label" data-i18n="login">Login</span></button>
+                <button class="sidebar-link sidebar-action sidebar-signout" id="sidebarLogoutBtn" type="button" data-ui-action="logout" hidden><i class="fas fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Sign out</span></button>
+            </div>
+            <div class="sidebar-footer">
+                <span class="sidebar-status-dot" aria-hidden="true"></span>
+                <span class="sidebar-footer-copy" data-i18n="sidebarPrivacy">Your health information stays private</span>
+            </div>
+        </aside>
+        <button class="sidebar-scrim" id="sidebarScrim" type="button" aria-label="Close navigation menu" hidden></button>
+        <div class="app-wrapper">
 
         <!-- ========== NAVBAR ========== -->
-        <nav class="navbar" aria-label="Main navigation">
+        <header class="navbar">
+            <button class="sidebar-toggle icon-btn" id="sidebarToggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="appSidebar"><i class="fas fa-bars" aria-hidden="true"></i></button>
             <a class="logo" href="/" aria-label="MediGuide AI Home">
                 <i class="fas fa-heartbeat" aria-hidden="true"></i>
                 MediGuide <span class="ai-text">AI</span>
@@ -54,83 +100,54 @@
 
             <div class="nav-center-badges" role="group" aria-label="Application status indicators">
                 <span class="badge badge-india"><i class="fas fa-map-marker-alt" aria-hidden="true"></i> India</span>
-                <span class="badge badge-ai"><i class="fas fa-brain" aria-hidden="true"></i> Gemini AI</span>
+                <span class="badge badge-ai"><i class="fas fa-brain" aria-hidden="true"></i> Local AI</span>
                 <span class="badge badge-secure"><i class="fas fa-shield-alt" aria-hidden="true"></i> HIPAA-Ready</span>
                 <span class="badge badge-cdsco"><i class="fas fa-check-circle" aria-hidden="true"></i> CDSCO</span>
             </div>
-
-            <div class="nav-buttons">
-                <!-- Elderly / Accessibility toggle (FR-10) -->
-                <button class="nav-btn" id="elderlyToggle" aria-pressed="false" title="Toggle Elderly-Friendly Mode">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>
-                    <span class="btn-label" data-i18n="elderly">Elderly Mode</span>
-                </button>
-                <label class="nav-select" for="langSelect"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></svg>
-                    <span class="sr-only" data-i18n="language">Language</span>
-                    <select id="langSelect" aria-label="Language"></select></label>
-                <button class="nav-btn" id="voiceModeBtn" aria-pressed="false" title="Voice mode: answers are read aloud">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 13v-2a8 8 0 0 1 16 0v2M4 12h3v7H6a2 2 0 0 1-2-2v-5Zm16 0h-3v7h1a2 2 0 0 0 2-2v-5ZM17 19a5 5 0 0 1-5 2" /></svg>
-                    <span class="btn-label" data-i18n="voiceMode">Voice Mode</span>
-                </button>
-                <button class="nav-btn" id="installBtn" hidden title="Install MediGuide AI">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3" /></svg>
-                    <span class="btn-label" data-i18n="install">Install App</span>
-                </button>
-                <button class="nav-btn" id="aboutBtn" title="About MediGuide">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></svg>
-                    <span class="btn-label" data-i18n="about">About</span>
-                </button>
-                <button class="nav-btn" id="settingsBtn" title="Settings">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="9" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></svg>
-                    <span class="btn-label" data-i18n="settings">Settings</span>
-                </button>
-                                <button class="nav-btn" id="profileBtn" title="My Profile" style="display:none;">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="9" r="3" /><path d="M6.5 18a6 6 0 0 1 11 0" /></svg>
-                    <span class="btn-label" id="profileBtnLabel">Profile</span>
-                </button>
-                <button class="nav-btn primary" id="loginBtn" title="Login / Register">
-                    <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" /></svg>
-                    <span class="btn-label" data-i18n="login">Login</span>
-                </button>
-            </div>
-        </nav>
-
-        <!-- ========== PAGE TABS ========== -->
-        <div class="page-tabs" role="tablist" aria-label="Page navigation">
-            <button class="page-tab active" id="tabMedicine" role="tab" aria-selected="true"
-                aria-controls="pageMedicine" data-page="pageMedicine">
-                <i class="fas fa-prescription-bottle-alt" aria-hidden="true"></i> <span data-i18n="tabMedicine">Medicine</span>
-            </button>
-            <button class="page-tab" id="tabScanner" role="tab" aria-selected="false" aria-controls="pageScanner"
-                data-page="pageScanner">
-                <i class="fas fa-camera" aria-hidden="true"></i> <span data-i18n="tabScanner">Image Scanner</span>
-            </button>
-            <button class="page-tab" id="tabPrescription" role="tab" aria-selected="false"
-                aria-controls="pagePrescription" data-page="pagePrescription">
-                <i class="fas fa-file-medical" aria-hidden="true"></i> <span data-i18n="tabRx">Prescription</span>
-            </button>
-            <button class="page-tab" id="tabCare" role="tab" aria-selected="false" aria-controls="pageCare" data-page="pageCare">
-                <i class="fas fa-user-md" aria-hidden="true"></i> <span data-i18n="tabCare">Doctor</span>
-            </button>
-            <button class="page-tab" id="tabReminders" role="tab" aria-selected="false" aria-controls="pageReminders" data-page="pageReminders">
-                <i class="fas fa-bell" aria-hidden="true"></i> <span data-i18n="tabReminders">Reminders</span>
-            </button>
-            <button class="page-tab" id="tabClinic" role="tab" aria-selected="false" aria-controls="pageClinic" data-page="pageClinic">
-                <i class="fas fa-clinic-medical" aria-hidden="true"></i> <span data-i18n="tabClinic">Nearby Clinics</span>
-            </button>
-            <button class="page-tab" id="tabTracker" role="tab" aria-selected="false" aria-controls="pageTracker" data-page="pageTracker">
-                <i class="fas fa-pills" aria-hidden="true"></i> <span data-i18n="tabTracker">Medication Tracker</span>
-            </button>
-            <button class="page-tab" id="tabHealth" role="tab" aria-selected="false" aria-controls="pageHealth" data-page="pageHealth">
-                <i class="fas fa-chart-line" aria-hidden="true"></i> <span>My Health</span>
-            </button>
+        <div class="primary-nav-shell" id="primaryNavShell">
+            <nav class="primary-nav" aria-label="Main navigation">
+                <div class="primary-nav-group"><span>Overview</span><button class="sidebar-link page-tab" id="tabHealth" aria-current="false" data-page="pageHealth" tabindex="-1"><i class="fas fa-house-medical" aria-hidden="true"></i><span data-i18n="navDashboard">Dashboard</span></button><button class="sidebar-link" type="button" data-home-page="pageHealth"><i class="fas fa-chart-line" aria-hidden="true"></i><span>Analytics</span></button></div>
+                <div class="primary-nav-group"><span>AI health assistant</span><button class="sidebar-link sidebar-action" data-ui-action="assistant"><i class="fas fa-message-medical" aria-hidden="true"></i><span data-i18n="navAssistant">AI assistant</span><span class="nav-new-badge">NEW</span></button><button class="sidebar-link sidebar-action" data-ui-action="voice"><i class="fas fa-microphone-lines" aria-hidden="true"></i><span>Voice assistant</span></button><button class="sidebar-link page-tab" id="tabScanner" aria-current="false" data-page="pageScanner"><i class="fas fa-camera" aria-hidden="true"></i><span data-i18n="tabScanner">Image scanner</span></button><button class="sidebar-link page-tab" id="tabPrescription" aria-current="false" data-page="pagePrescription"><i class="fas fa-file-prescription" aria-hidden="true"></i><span data-i18n="navPrescription">Prescription analysis</span></button></div>
+                <div class="primary-nav-group"><span>Medication safety</span><button class="sidebar-link page-tab active" id="tabMedicine" aria-current="page" data-page="pageMedicine"><i class="fas fa-capsules" aria-hidden="true"></i><span data-i18n="navMedicine">Medicine search</span></button><button class="sidebar-link sidebar-action" data-ui-action="interactions"><i class="fas fa-arrows-rotate" aria-hidden="true"></i><span data-i18n="navInteractions">Drug interactions</span></button><button class="sidebar-link sidebar-action" data-ui-action="safety"><i class="fas fa-shield-heart" aria-hidden="true"></i><span data-i18n="navSafety">Safety review</span></button><button class="sidebar-link sidebar-action" data-ui-action="library"><i class="fas fa-book-medical" aria-hidden="true"></i><span>Medicine library</span></button></div>
+                <div class="primary-nav-group"><span>Care management</span><button class="sidebar-link page-tab" id="tabTracker" aria-current="false" data-page="pageTracker"><i class="fas fa-chart-line" aria-hidden="true"></i><span data-i18n="tabTracker">Medication tracker</span></button><button class="sidebar-link page-tab" id="tabReminders" aria-current="false" data-page="pageReminders"><i class="fas fa-bell" aria-hidden="true"></i><span data-i18n="tabReminders">Reminders</span><span class="sidebar-count-badge" id="sidebarReminderCount" hidden></span></button><button class="sidebar-link sidebar-action" id="sidebarProfileAction" data-ui-action="profile"><i class="fas fa-id-card" aria-hidden="true"></i><span data-i18n="navEmergency">Emergency profile</span></button></div>
+                <div class="primary-nav-group"><span>Health services</span><button class="sidebar-link page-tab" id="tabCare" aria-current="false" data-page="pageCare"><i class="fas fa-user-doctor" aria-hidden="true"></i><span>Doctor directory</span></button><button class="sidebar-link page-tab" id="tabClinic" aria-current="false" data-page="pageClinic"><i class="fas fa-hospital" aria-hidden="true"></i><span>Nearby clinics</span></button></div>
+                <div class="primary-nav-group"><span>Reports</span><button class="sidebar-link sidebar-action" data-ui-action="reports"><i class="fas fa-file-medical" aria-hidden="true"></i><span>Medical reports</span></button><button class="sidebar-link sidebar-action" data-ui-action="exportData"><i class="fas fa-file-export" aria-hidden="true"></i><span>Export health report</span></button><button class="sidebar-link sidebar-action admin-nav-items" data-ui-action="adr" hidden><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><span data-i18n="navAdr">ADR reports</span><span class="sidebar-count-badge" id="sidebarAdrCount" hidden></span></button></div>
+                <div class="primary-nav-group admin-nav-items" hidden><span>Admin tools</span><button class="sidebar-link sidebar-action" data-ui-action="adminUsers"><i class="fas fa-users" aria-hidden="true"></i><span>Users</span></button><button class="sidebar-link sidebar-action" data-ui-action="analytics"><i class="fas fa-chart-pie" aria-hidden="true"></i><span>Admin analytics</span></button><button class="sidebar-link sidebar-action" data-ui-action="adminAudit"><i class="fas fa-list-check" aria-hidden="true"></i><span>Audit logs</span></button><button class="sidebar-link sidebar-action" data-ui-action="adminDatabase"><i class="fas fa-database" aria-hidden="true"></i><span>Medicine data</span></button><button class="sidebar-link sidebar-action" data-ui-action="adminSettings"><i class="fas fa-gear" aria-hidden="true"></i><span>System settings</span></button><button class="sidebar-link sidebar-action" data-ui-action="admin"><i class="fas fa-sliders" aria-hidden="true"></i><span data-i18n="navAdmin">Admin dashboard</span></button></div>
+            </nav>
         </div>
+        </header>
 
         <!-- ========== MAIN GRID ========== -->
-        <div class="page-header">
-            <h1>MediGuide AI – Smart Medicine Assistant</h1>
-        </div>
         <main class="grid-2col" role="main" id="pageMedicine">
+            <section class="home-hero" aria-labelledby="homeTitle">
+                <div class="home-hero-copy">
+                    <p class="home-eyebrow"><i class="fas fa-heartbeat" aria-hidden="true"></i> Your everyday medicine companion</p>
+                    <h1 id="homeTitle">Medicine information, made clearer.</h1>
+                    <p class="home-intro">Look up medicine details, ask MediChat, and keep your care organized in one place.</p>
+                    <div class="home-actions" role="group" aria-label="Quick actions">
+                        <button class="home-action primary" type="button" data-home-page="pageMedicine" data-home-focus="medicineSearch">
+                            <i class="fas fa-search" aria-hidden="true"></i> Search medicines
+                        </button>
+                        <button class="home-action" type="button" data-home-page="pageTracker">
+                            <i class="fas fa-pills" aria-hidden="true"></i> Track medicines
+                        </button>
+                        <button class="home-action" type="button" data-home-page="pageCare">
+                            <i class="fas fa-user-md" aria-hidden="true"></i> Find a doctor
+                        </button>
+                        <button class="home-action" type="button" data-home-page="pageClinic">
+                            <i class="fas fa-map-marker-alt" aria-hidden="true"></i> Find nearby care
+                        </button>
+                        <button class="home-action" type="button" data-home-page="pageHealth">
+                            <i class="fas fa-chart-line" aria-hidden="true"></i> My health dashboard
+                        </button>
+                    </div>
+                </div>
+                <div class="home-hero-art" aria-hidden="true">
+                    <div class="home-hero-orbit"></div>
+                    <div class="home-hero-icon"><i class="fas fa-heartbeat"></i></div>
+                    <span>Care, organized around you</span>
+                </div>
+            </section>
 
             <!-- ===== LEFT: MEDICINE PANEL ===== -->
             <section class="card" aria-label="Medicine search and details">
@@ -171,28 +188,30 @@
                 <!-- Medicine Detail -->
                 <div class="med-detail" id="medDetail" aria-live="polite" aria-atomic="true"></div>
 
-                <!-- Company Directory (FR-6) -->
-                <div class="company-section">
-                    <div class="card-title small">
-                        <i class="fas fa-building" aria-hidden="true"></i>
-                        <span data-i18n="manufacturers">Manufacturers</span>
+                <details class="medicine-extra-libraries">
+                    <summary><i class="fas fa-ellipsis" aria-hidden="true"></i> Manufacturers and online pharmacies</summary>
+                    <!-- Manufacturer directory (FR-6) and verified stores (FR-5) remain available on demand. -->
+                    <div class="medicine-extra-content">
+                        <div class="company-section">
+                            <div class="card-title small">
+                                <i class="fas fa-building" aria-hidden="true"></i>
+                                <span data-i18n="manufacturers">Manufacturers</span>
+                            </div>
+                            <p class="company-count-hint">Badge numbers show how many catalogue medicines are listed for each manufacturer.</p>
+                            <span class="sr-only" role="status" aria-live="polite" id="companyGridStatus"></span>
+                            <div class="company-grid" id="companyGrid" aria-label="Manufacturer filters; badge numbers count listed medicines">
+                                <span class="company-empty"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading…</span>
+                            </div>
+                        </div>
+                        <div class="store-section">
+                            <div class="card-title small">
+                                <i class="fas fa-shopping-cart" aria-hidden="true"></i>
+                                <span data-i18n="buyOnline">Buy Online (Verified Pharmacies)</span>
+                            </div>
+                            <div class="store-links" id="globalStoreLinks" aria-label="Online pharmacy links"></div>
+                        </div>
                     </div>
-                    <span class="sr-only" role="status" aria-live="polite" id="companyGridStatus"></span>
-                    <div class="company-grid" id="companyGrid" aria-label="Manufacturer filter chips">
-                        <span class="company-empty">
-                            <i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Loading…
-                        </span>
-                    </div>
-                </div>
-
-                <!-- Pharmacy Store Links (FR-5) — always visible below medicine -->
-                <div class="store-section">
-                    <div class="card-title small" style="margin-top:16px;">
-                        <i class="fas fa-shopping-cart" aria-hidden="true"></i>
-                        <span data-i18n="buyOnline">Buy Online (Verified Pharmacies)</span>
-                    </div>
-                    <div class="store-links" id="globalStoreLinks" aria-label="Online pharmacy links"></div>
-                </div>
+                </details>
             </section>
 
             <!-- ===== RIGHT: CHATBOT PANEL ===== -->
@@ -200,11 +219,12 @@
                 <div class="card-title">
                     <i class="fas fa-robot" aria-hidden="true"></i>
                     MediChat
-                    <span class="gemini-badge"><i class="fas fa-bolt" aria-hidden="true"></i> Gemini</span>
+                    <span class="ollama-badge"><i class="fas fa-bolt" aria-hidden="true"></i> Local AI</span>
                     <button class="chat-clear-btn" id="chatClearBtn" title="Clear chat history"
                         aria-label="Clear chat history">
                         <i class="fas fa-trash-alt" aria-hidden="true"></i>
                     </button>
+                    <button class="icon-btn chat-export-btn" id="chatExportPdf" type="button" aria-label="Print or save chat as PDF" title="Print or save chat as PDF"><i class="fas fa-file-pdf" aria-hidden="true"></i></button>
                 </div>
 
                 <!-- AI status (the key itself is managed by the administrator) -->
@@ -224,6 +244,10 @@
                     <div class="chat-input-group" role="group" aria-label="Chat input">
                         <input type="text" id="chatInput" placeholder="Ask about dosage, side effects, interactions…" data-i18n-placeholder="chatPlaceholder"
                             aria-label="Chat message" autocomplete="off" />
+                        <label class="sr-only" for="voiceLanguage">Voice input language</label>
+                        <select id="voiceLanguage" class="voice-language-select" aria-label="Voice input language">
+                            <option value="auto">Auto detect</option>
+                        </select>
                         <button type="button" class="attach-btn" id="micBtn" title="Speak your question" aria-label="Voice input" aria-pressed="false">
                             <i class="fas fa-microphone" aria-hidden="true"></i>
                         </button>
@@ -240,6 +264,11 @@
                     <!-- Attached image preview -->
                     <div id="imagePreview" class="image-preview" style="display:none;" aria-live="polite"></div>
                 </div>
+
+                <details class="chat-history-panel" id="chatHistoryPanel">
+                    <summary>Recent chat history <span id="chatHistoryCount">0</span></summary>
+                    <ol id="chatHistoryList" aria-label="Recent questions"></ol>
+                </details>
 
                 <!-- Quick-prompt chips -->
                 <div class="quick-prompts" role="group" aria-label="Quick question prompts">
@@ -268,25 +297,24 @@
         </main>
 
         <!-- ========== SCANNER PAGE ========== -->
-        <section class="page-section" id="pageScanner" hidden aria-label="Medicine image scanner">
+        <section class="page-section" id="pageScanner" hidden aria-label="Medicine and prescription image scanner">
             <div class="page-section-header">
                 <div class="page-section-title">
                     <i class="fas fa-camera" aria-hidden="true"></i>
-                    Medicine Image Scanner
+                    Medicine &amp; Prescription Image Scanner
                 </div>
-                <p class="page-section-desc">Upload a photo of your medicine or packaging. It stays on your device and is
-                    sent to Gemini Vision AI only when you press Analyze.</p>
+                <p class="page-section-desc">Upload medicine packaging or a printed or handwritten prescription for a person or animal. The image is sent to local AI only when you press Analyze.</p>
             </div>
 
             <div class="scanner-grid">
                 <!-- Upload zone -->
                 <div class="card scanner-card">
                     <div class="card-title">
-                        <i class="fas fa-upload" aria-hidden="true"></i> Upload Medicine Image
+                        <i class="fas fa-upload" aria-hidden="true"></i> Upload Medicine or Prescription Image
                     </div>
 
                     <div class="drop-zone" id="scanDropZone" role="button" tabindex="0"
-                        aria-label="Drop medicine image here or browse">
+                        aria-label="Drop medicine image or prescription here or browse">
                         <div class="drop-zone-inner">
                             <i class="fas fa-image drop-icon" aria-hidden="true"></i>
                             <div class="drop-title">Drag &amp; Drop Medicine Image</div>
@@ -296,7 +324,7 @@
                             </button>
                         </div>
                     </div>
-                    <input type="file" id="scanFileInput" accept="image/jpeg,image/png,image/webp" hidden />
+                    <input type="file" id="scanFileInput" accept="image/jpeg,image/png,image/webp" capture="environment" hidden />
 
                     <div id="scanPreview" style="display:none;"></div>
 
@@ -330,7 +358,7 @@
                                 </div>
                                 <div class="scan-step">
                                     <span class="step-num">3</span>
-                                    <span>Gemini Vision AI reads the label and suggests a match</span>
+                                    <span>Local AI reads the label and suggests a match</span>
                                 </div>
                                 <div class="scan-step">
                                     <span class="step-num">4</span>
@@ -424,7 +452,7 @@
                                 </div>
                                 <div class="scan-step">
                                     <span class="step-num">4</span>
-                                    <span>For handwritten prescriptions, use MediChat with image attachment</span>
+                                    <span>Handwriting may be misread. Confirm every medicine and direction against the original.</span>
                                 </div>
                             </div>
                         </div>
@@ -437,11 +465,17 @@
         <!-- ===== DOCTOR / TELECONSULTATION PAGE ===== -->
         <section class="page-section" id="pageCare" hidden aria-label="Doctor appointments">
             <h2 class="page-section-title"><i class="fas fa-user-md" aria-hidden="true"></i> <span data-i18n="careTitle">Talk to a doctor</span></h2>
-            <p class="page-section-desc" data-i18n="careNote">Doctors marked “sample” are fictional. In an emergency, call 112.</p>
+            <p class="page-section-desc" data-i18n="careNote">These illustrative doctor profiles are not verified providers. Check credentials before seeking care; call 112 in an emergency.</p>
             <p class="scan-disclaimer-note" id="careGate" role="status" hidden></p>
             <div id="careBody" class="care-grid">
                 <div id="patientCareBody" class="care-grid">
                     <div class="card">
+                        <div class="doctor-directory-tools">
+                            <label class="sr-only" for="doctorSearch" data-i18n="doctorSearch">Search doctors</label>
+                            <input id="doctorSearch" type="search" data-i18n-placeholder="doctorSearchPlaceholder" placeholder="Doctor, speciality or language" />
+                            <label class="sr-only" for="doctorSpecialityFilter" data-i18n="specialityFilter">Speciality</label>
+                            <select id="doctorSpecialityFilter" aria-label="Speciality"><option value="" data-i18n="allSpecialities">All specialities</option></select>
+                        </div>
                         <ul class="doctor-list" id="doctorList" aria-label="Doctors"></ul>
                         <div id="bookPanel" class="book-panel" hidden>
                             <h3 id="bookTitle"></h3>
@@ -488,10 +522,12 @@
                         <div class="form-group"><label for="remTimeInput" data-i18n="timesLbl">Times</label><input type="time" id="remTimeInput" /></div>
                         <div class="form-group"><label for="remStart">Start</label><input type="date" id="remStart" /></div>
                     </div>
+                    <div class="form-group"><label for="remNotes" data-i18n="notes">Notes</label><textarea id="remNotes" rows="2" placeholder="Instructions (e.g. after food)"></textarea></div>
                     <button class="btn-secondary" id="remAddTimeBtn" type="button"><i class="fas fa-clock" aria-hidden="true"></i> <span data-i18n="addTime">Add time</span></button>
                     <ul class="time-chips" id="remTimesList" aria-live="polite"></ul>
                     <div class="modal-actions">
                         <button class="btn-primary" id="remSaveBtn" type="button"><i class="fas fa-save" aria-hidden="true"></i> <span data-i18n="saveReminder">Save reminder</span></button>
+                        <button class="btn-secondary" id="remVoicePreviewBtn" type="button"><i class="fas fa-volume-high" aria-hidden="true"></i> <span data-i18n="previewVoice">Preview voice</span></button>
                         <button class="btn-secondary" id="remNotifBtn" type="button" hidden><i class="fas fa-bell" aria-hidden="true"></i> <span data-i18n="enableNotif">Allow notifications</span></button>
                     </div>
                 </div>
@@ -610,7 +646,7 @@
             </div>
         </section>
 
-        <section class="page-section" id="pageHealth" hidden aria-labelledby="healthPageTitle">
+        <section class="page-section health-dashboard" id="pageHealth" hidden aria-labelledby="healthPageTitle">
             <h2 class="page-section-title" id="healthPageTitle"><i class="fas fa-heartbeat" aria-hidden="true"></i> My health dashboard</h2>
             <p class="page-section-desc">Review your own medication activity and health profile. This is informational, not a diagnosis.</p>
             <p class="scan-disclaimer-note" id="healthGate" role="status" hidden></p>
@@ -652,15 +688,20 @@
         </section>
 
         <footer class="footer-note" role="contentinfo">
-            <span><i class="fas fa-lock" aria-hidden="true"></i> TLS Encrypted</span>
-            <span><i class="fas fa-check-circle" aria-hidden="true"></i> Only CDSCO-approved medicines.</span>
-            <span><i class="fas fa-robot" aria-hidden="true"></i> AI by Gemini</span>
-            <span><i class="fas fa-hospital" aria-hidden="true"></i> Not a prescription service</span>
-            <span><i class="fas fa-phone-alt" aria-hidden="true"></i> Emergency: 112</span>
+            <span><i class="fas fa-clipboard-check" aria-hidden="true"></i> Verify current pack and CDSCO status</span>
+            <span><i class="fas fa-robot" aria-hidden="true"></i> Image analysis by local Ollama</span>
+            <span><i class="fas fa-user-doctor" aria-hidden="true"></i> Not a prescription service</span>
+            <span><i class="fas fa-phone-alt" aria-hidden="true"></i> India emergency: 112</span>
+            <div class="footer-guidance" aria-label="How to use MediGuide safely">
+                <p><strong>Check the product.</strong> Match the brand or ingredient, strength, and dosage form against the current package.</p>
+                <p><strong>Check the directions.</strong> Use your prescriber’s instructions and the package leaflet. Product strength and charts are not a personalized dose.</p>
+                <p><strong>Image privacy.</strong> Images are sent to the configured local AI only after you choose Analyze and are not added to scan history.</p>
+            </div>
             <span class="footer-disclaimer">
-                © 2025 MediGuide AI · For informational use only · Consult a licensed physician
+                © 2026 MediGuide AI · For informational use only · Ask a doctor or pharmacist when unsure
             </span>
         </footer>
+    </div>
     </div>
 
     <article id="reportPrintArea" hidden aria-label="Printable medical report"></article>
@@ -741,6 +782,15 @@
         </div>
     </div>
 
+    <nav class="mobile-bottom-nav" aria-label="Quick navigation">
+        <button type="button" class="mobile-nav-link" data-home-page="pageHealth"><i class="fas fa-house-medical" aria-hidden="true"></i><span>Home</span></button>
+        <button type="button" class="mobile-nav-link" data-home-page="pageMedicine"><i class="fas fa-capsules" aria-hidden="true"></i><span>Medicines</span></button>
+        <button type="button" class="mobile-nav-link mobile-nav-ai" data-ui-action="assistant"><i class="fas fa-message-medical" aria-hidden="true"></i><span>AI</span></button>
+        <button type="button" class="mobile-nav-link" data-home-page="pageTracker"><i class="fas fa-chart-line" aria-hidden="true"></i><span>Tracker</span></button>
+        <button type="button" class="mobile-nav-link" data-ui-action="profile"><i class="fas fa-user" aria-hidden="true"></i><span>Profile</span></button>
+    </nav>
+    <button class="floating-ai-button" type="button" data-ui-action="assistant"><i class="fas fa-message-medical" aria-hidden="true"></i><span>Ask MediGuide</span></button>
+
     <!-- ========== PROFILE MODAL (FR-8) ========== -->
     <div class="modal-overlay" id="profileModal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle"
         hidden>
@@ -765,6 +815,11 @@
                             <span class="badge badge-secure"><i class="fas fa-shield-alt" aria-hidden="true"></i> 2FA
                                 Ready</span>
                             <span class="badge badge-ai">Verified</span>
+                        </div>
+                        <div class="photo-actions">
+                            <label class="btn-secondary photo-upload-label" for="profilePhotoInput">Add or change photo</label>
+                            <input id="profilePhotoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+                            <button class="btn-secondary" id="profilePhotoRemove" type="button">Remove photo</button>
                         </div>
                     </div>
                 </div>
@@ -895,7 +950,7 @@
                 <!-- Notifications / Privacy -->
                 <div class="settings-section">
                     <div class="settings-section-title">
-                        <i class="fas fa-user-shield" aria-hidden="true"></i> Privacy
+                        <i class="fas fa-bell" aria-hidden="true"></i> <span data-i18n="settingsAlertsTitle">Notifications &amp; privacy</span>
                     </div>
                     <div class="toggle-row">
                         <span><i class="fas fa-history" aria-hidden="true"></i> Save chat history locally</span>
@@ -904,6 +959,22 @@
                             <span class="slider"></span>
                         </label>
                     </div>
+                    <div class="toggle-row">
+                        <span id="settingsCloudHistoryLabel"><i class="fas fa-cloud-lock" aria-hidden="true"></i> Save an encrypted copy to my account</span>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="settingsCloudHistory" aria-labelledby="settingsCloudHistoryLabel" disabled />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <p class="settings-note">Optional. Available when signed in with the MediGuide server. Turning this off deletes your saved server chat history. Cloud history is encrypted before it is stored.</p>
+                    <div class="toggle-row">
+                        <span id="settingsSpeakDoseAlertsLabel"><i class="fas fa-volume-high" aria-hidden="true"></i> <span data-i18n="speakDoseAlerts">Speak medicine reminders aloud</span></span>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="settingsSpeakDoseAlerts" aria-labelledby="settingsSpeakDoseAlertsLabel" aria-describedby="settingsSpeakDoseHelp" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                    <p class="settings-note" id="settingsSpeakDoseHelp" data-i18n="speakDoseHelp">When enabled, dose reminders and schedules are read aloud in your selected language while MediGuide is open.</p>
                     <button class="btn-danger" id="clearAllDataBtn" style="margin-top:12px;">
                         <i class="fas fa-trash-alt" aria-hidden="true"></i> Clear All Local Data
                     </button>
@@ -919,7 +990,7 @@
                     <div class="profile-info-row"><span>Version</span><span id="appVersion">1.0.0</span></div>
                     <div class="profile-info-row"><span>Standard</span><span>CDSCO · HIPAA-Ready · WCAG 2.1</span></div>
                     <div class="profile-info-row"><span>Data source</span><span>Curated CDSCO dataset</span></div>
-                    <div class="profile-info-row"><span>AI provider</span><span>Google Gemini (model configurable)</span></div>
+                    <div class="profile-info-row"><span>AI provider</span><span>Ollama (local model)</span></div>
                 </div>
             </div>
         </div>
@@ -1081,8 +1152,8 @@
                     </div>
                     <div class="about-card">
                         <i class="fas fa-robot" aria-hidden="true"></i>
-                        <h3>Gemini AI</h3>
-                        <p>Powered by Google Gemini multimodal AI for text, image-based medicine queries and more.</p>
+                        <h3>Local AI</h3>
+                        <p>Powered by Ollama running locally on your device for text and image-based medicine queries.</p>
                     </div>
                     <div class="about-card">
                         <i class="fas fa-shield-alt" aria-hidden="true"></i>
@@ -1125,78 +1196,140 @@
 
     <!-- ========== ADMIN MODAL (FR-20) ========== -->
     <div class="modal-overlay" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle" hidden>
-        <div class="modal" style="max-width:1000px;width:95%;">
-            <div class="modal-header">
+        <div class="modal admin-modal">
+            <div class="modal-header admin-modal-header">
                 <div class="modal-title" id="adminModalTitle">
-                    <i class="fas fa-user-shield" aria-hidden="true"></i> Admin Dashboard
+                    <span class="admin-header-mark"><i class="fas fa-heart-pulse" aria-hidden="true"></i></span>
+                    <span>MediGuide <b>Control Center</b><small>ADMIN WORKSPACE</small></span>
                 </div>
-                <button class="modal-close" data-modal="adminModal" aria-label="Close admin modal">
+                <span class="admin-header-status"><i aria-hidden="true"></i> Operations console</span>
+                <button class="modal-close admin-modal-close" data-modal="adminModal" aria-label="Close admin modal">
                     <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </div>
-            <div class="modal-body">
-                <div class="auth-tabs" role="tablist">
-                    <button class="admin-tab auth-tab active" data-panel="adminPanelStats" role="tab" aria-selected="true">Stats</button>
-                    <button class="admin-tab auth-tab" data-panel="adminPanelKeys" role="tab" aria-selected="false">API Keys &amp; Integrations</button>
-                    <button class="admin-tab auth-tab" data-panel="adminPanelMeds" role="tab" aria-selected="false">Medicines</button>
-                    <button class="admin-tab auth-tab" data-panel="adminPanelAppointments" role="tab" aria-selected="false"><i class="fas fa-calendar-check" aria-hidden="true"></i> Appointments &amp; doctors</button>
-                    <button class="admin-tab auth-tab" data-panel="adminPanelUsers" role="tab" aria-selected="false">Users</button>
-                    <button class="admin-tab auth-tab" data-panel="adminPanelAudit" role="tab">Audit Log</button>
+            <div class="modal-body admin-modal-body">
+                <div class="admin-workspace">
+                    <aside class="admin-rail" aria-label="Admin workspace navigation">
+                        <div class="admin-rail-kicker">MANAGE</div>
+                        <div class="auth-tabs admin-tabs" role="tablist" aria-orientation="vertical" aria-label="Admin sections">
+                            <button class="admin-tab auth-tab active" data-panel="adminPanelStats" role="tab" aria-controls="adminPanelStats" aria-selected="true" tabindex="0"><i class="fas fa-chart-pie" aria-hidden="true"></i><span>Overview</span></button>
+                            <button class="admin-tab auth-tab" data-panel="adminPanelAppointments" role="tab" aria-controls="adminPanelAppointments" aria-selected="false" tabindex="-1"><i class="fas fa-calendar-check" aria-hidden="true"></i><span>Appointments</span></button>
+                            <button class="admin-tab auth-tab" data-panel="adminPanelUsers" role="tab" aria-controls="adminPanelUsers" aria-selected="false" tabindex="-1"><i class="fas fa-users" aria-hidden="true"></i><span>People</span></button>
+                            <button class="admin-tab auth-tab" data-panel="adminPanelMeds" role="tab" aria-controls="adminPanelMeds" aria-selected="false" tabindex="-1"><i class="fas fa-capsules" aria-hidden="true"></i><span>Medicine data</span></button>
+                            <button class="admin-tab auth-tab" data-panel="adminPanelAudit" role="tab" aria-controls="adminPanelAudit" aria-selected="false" tabindex="-1"><i class="fas fa-list-check" aria-hidden="true"></i><span>Activity log</span></button>
+                            <button class="admin-tab auth-tab" data-panel="adminPanelKeys" role="tab" aria-controls="adminPanelKeys" aria-selected="false" tabindex="-1"><i class="fas fa-sliders" aria-hidden="true"></i><span>AI &amp; sign-in</span></button>
+                        </div>
+                        <div class="admin-rail-footer"><span class="admin-rail-dot"></span><span>Private admin area</span></div>
+                    </aside>
+                    <section class="admin-content" aria-label="Admin workspace">
+                        <div class="admin-page-intro">
+                            <div><p class="admin-eyebrow">MEDIGUIDE · ADMINISTRATION</p><h2 id="adminWorkspaceTitle">Operations overview</h2><p id="adminWorkspaceDescription">Monitor care activity and manage your workspace.</p></div>
+                            <div class="admin-status-pill"><i aria-hidden="true"></i> <span>Admin workspace</span></div>
+                        </div>
+                        <div class="admin-panels">
                 </div>
                 <div id="adminPanelStats" class="admin-panel" style="margin-top:16px;">
                     <div id="adminStatsContent">
                         <div class="admin-loading"><i class="fas fa-spinner fa-spin"></i> Loading…</div>
                     </div>
+                    <div class="analytics-toolbar">
+                        <span id="adminAnalyticsStatus" aria-live="polite"></span>
+                        <div>
+                            <button class="btn-secondary" id="adminAnalyticsRefresh" type="button"><i class="fas fa-sync-alt" aria-hidden="true"></i> Refresh now</button>
+                            <button class="btn-secondary" id="adminAnalyticsExport" type="button"><i class="fas fa-file-export" aria-hidden="true"></i> Export CSV</button>
+                        </div>
+                    </div>
+                    <p id="adminAnalyticsError" class="analytics-error" role="alert" hidden></p>
+                    <div class="analytics-charts">
+                        <section class="analytics-chart-card">
+                            <h3>ADR Severity Distribution</h3>
+                            <p id="adminAdrEmpty" class="settings-note" hidden>No scans recorded yet.</p>
+                            <div class="analytics-chart"><canvas id="adminAdrChart" aria-label="ADR severity distribution pie chart"></canvas></div>
+                        </section>
+                        <section class="analytics-chart-card">
+                            <h3>System Usage</h3>
+                            <p id="adminUsageEmpty" class="settings-note" hidden>No scans recorded yet.</p>
+                            <div class="analytics-chart"><canvas id="adminUsageChart" aria-label="System usage bar chart"></canvas></div>
+                        </section>
+                        <section class="analytics-chart-card">
+                            <h3>Medication Adherence</h3>
+                            <p id="adminAdherenceEmpty" class="settings-note" hidden>No scans recorded yet.</p>
+                            <div class="analytics-chart"><canvas id="adminAdherenceChart" aria-label="Medication adherence doughnut chart"></canvas></div>
+                        </section>
+                        <section class="analytics-chart-card">
+                            <h3>Chat language usage</h3>
+                            <p id="adminChatLanguageEmpty" class="settings-note" hidden>No chat analytics have been recorded.</p>
+                            <div class="analytics-chart"><canvas id="adminChatLanguageChart" aria-label="Chat question language usage chart"></canvas></div>
+                        </section>
+                        <section class="analytics-chart-card">
+                            <h3>Trusted source usage</h3>
+                            <p id="adminChatSourceEmpty" class="settings-note" hidden>No source analytics have been recorded.</p>
+                            <div class="analytics-chart"><canvas id="adminChatSourceChart" aria-label="Trusted health source usage chart"></canvas></div>
+                        </section>
+                    </div>
+                    <div class="analytics-lists">
+                        <section><h3>Top Searched Medicines</h3><div id="adminTopSearches"></div></section>
+                        <section><h3>Top Active Users</h3><div id="adminActiveUsers"></div></section>
+                        <section><h3>Most asked medicines</h3><div id="adminChatTopMedicines"></div></section>
+                        <section><h3>Common symptom questions</h3><div id="adminChatTopSymptoms"></div></section>
+                    </div>
                 </div>
-                <div id="adminPanelKeys" class="admin-panel" hidden style="margin-top:16px;">
+                <div id="adminPanelKeys" class="admin-panel" style="margin-top:16px;" hidden>
                     <div class="key-box">
-                        <div class="settings-section-title"><i class="fas fa-key" aria-hidden="true"></i> Gemini API key
+                        <div class="settings-section-title"><i class="fas fa-microchip" aria-hidden="true"></i> AI Configuration
                             <span class="api-status" id="adminKeyStatus" aria-live="polite"></span></div>
-                        <p class="settings-note"><span id="adminKeyNote"></span>
-                            Get a free key at <a href="https://aistudio.google.com" target="_blank" rel="noopener noreferrer">aistudio.google.com</a>.</p>
+                        <p class="settings-note" id="aiConfigNote">Configure your Ollama endpoint, optional API key, and default model.</p>
                         <div class="form-group">
-                            <label for="adminApiKey">New API key</label>
+                            <label for="adminApiEndpoint">Endpoint</label>
+                            <input type="url" id="adminApiEndpoint" placeholder="http://localhost:11434" autocomplete="off" spellcheck="false" />
+                        </div>
+                        <div class="form-group">
+                            <label for="adminApiKey">API key (optional)</label>
                             <div class="api-key-row">
-                                <input type="password" id="adminApiKey" placeholder="AIza…" autocomplete="off" spellcheck="false" />
+                                <input type="password" id="adminApiKey" placeholder="Leave blank for local Ollama" autocomplete="off" spellcheck="false" />
                                 <button class="icon-btn" id="adminToggleKey" type="button" aria-label="Show or hide key"><i class="fas fa-eye" aria-hidden="true"></i></button>
                             </div>
                         </div>
-                        <div class="form-group">
-                            <label for="adminModel">AI model <span class="optional-badge">optional</span></label>
-                            <input type="text" id="adminModel" placeholder="Default model" autocomplete="off" spellcheck="false" />
-                        </div>
+                        <details class="admin-optional-settings">
+                            <summary>Optional: custom model name</summary>
+                            <div class="form-group">
+                                <label for="adminModel">AI model</label>
+                                <input type="text" id="adminModel" placeholder="Default: llama3.2" autocomplete="off" spellcheck="false" />
+                            </div>
+                        </details>
+                        <p id="adminKeyNote" class="settings-note"></p>
                         <div class="modal-actions">
-                            <button class="btn-primary" id="adminSaveKey" type="button"><i class="fas fa-save" aria-hidden="true"></i> Save key</button>
-                            <button class="btn-danger" id="adminRemoveKey" type="button"><i class="fas fa-trash-alt" aria-hidden="true"></i> Remove key</button>
+                            <button class="btn-primary" id="adminSaveKey" type="button"><i class="fas fa-save" aria-hidden="true"></i> Save configuration</button>
+                            <button class="btn-danger" id="adminRemoveKey" type="button"><i class="fas fa-trash-alt" aria-hidden="true"></i> Remove key &amp; endpoint</button>
                         </div>
                     </div>
-                    <div class="key-box" id="adminOAuthBox" style="margin-top:20px;">
-                        <div class="settings-section-title">
-                            <i class="fab fa-google" aria-hidden="true"></i> Google OAuth sign-in
-                            <span class="api-status" id="adminOAuthStatus" aria-live="polite"></span>
-                        </div>
-                        <p class="settings-note">Optional. Add OAuth web client credentials to enable Google sign-in. Register this exact callback URL in Google Cloud Console. The client secret is encrypted before it is stored.</p>
-                        <div class="form-group">
-                            <label for="adminOAuthClientId">OAuth client ID</label>
-                            <input type="text" id="adminOAuthClientId" placeholder="Enter Google OAuth client ID" autocomplete="off" spellcheck="false" />
-                        </div>
-                        <div class="form-group">
-                            <label for="adminOAuthClientSecret">OAuth client secret</label>
-                            <div class="api-key-row">
-                                <input type="password" id="adminOAuthClientSecret" placeholder="Enter or replace client secret" autocomplete="new-password" spellcheck="false" />
-                                <button class="icon-btn" id="adminToggleOAuthSecret" type="button" aria-label="Show or hide OAuth secret"><i class="fas fa-eye" aria-hidden="true"></i></button>
+                    <details class="admin-optional-settings admin-oauth-settings" id="adminOAuthBox">
+                        <summary><span><i class="fab fa-google" aria-hidden="true"></i> Optional Google sign-in</span>
+                            <span class="api-status" id="adminOAuthStatus" aria-live="polite"></span></summary>
+                        <div class="admin-optional-content">
+                            <p class="settings-note">Add OAuth credentials to enable Google sign-in. The client secret is encrypted at rest.</p>
+                            <div class="form-group">
+                                <label for="adminOAuthClientId">OAuth client ID</label>
+                                <input type="text" id="adminOAuthClientId" placeholder="Enter Google OAuth client ID" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div class="form-group">
+                                <label for="adminOAuthClientSecret">OAuth client secret</label>
+                                <div class="api-key-row">
+                                    <input type="password" id="adminOAuthClientSecret" placeholder="Enter or replace client secret" autocomplete="new-password" spellcheck="false" />
+                                    <button class="icon-btn" id="adminToggleOAuthSecret" type="button" aria-label="Show or hide OAuth secret"><i class="fas fa-eye" aria-hidden="true"></i></button>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="adminOAuthRedirectUri">OAuth callback URL</label>
+                                <input type="url" id="adminOAuthRedirectUri" autocomplete="url" spellcheck="false" />
+                            </div>
+                            <p class="settings-note">Maps and nearby search do not need an API key.</p>
+                            <div class="modal-actions">
+                                <button class="btn-primary" id="adminSaveOAuth" type="button"><i class="fas fa-save" aria-hidden="true"></i> Save sign-in settings</button>
+                                <button class="btn-danger" id="adminRemoveOAuth" type="button"><i class="fas fa-trash-alt" aria-hidden="true"></i> Remove saved settings</button>
                             </div>
                         </div>
-                        <div class="form-group">
-                            <label for="adminOAuthRedirectUri">OAuth callback URL</label>
-                            <input type="url" id="adminOAuthRedirectUri" autocomplete="url" spellcheck="false" />
-                        </div>
-                        <p class="settings-note">OpenStreetMap, Overpass, and browser location do not require API keys.</p>
-                        <div class="modal-actions">
-                            <button class="btn-primary" id="adminSaveOAuth" type="button"><i class="fas fa-save" aria-hidden="true"></i> Save OAuth settings</button>
-                            <button class="btn-danger" id="adminRemoveOAuth" type="button"><i class="fas fa-trash-alt" aria-hidden="true"></i> Remove saved OAuth settings</button>
-                        </div>
-                    </div>
+                    </details>
                 </div>
                 <div id="adminPanelMeds" class="admin-panel" hidden style="margin-top:16px;">
                     <p class="settings-note">Edit the plain-language reasons each medicine is commonly taken. Separate items with commas. These appear on the medicine card and are searchable.</p>
@@ -1236,8 +1369,12 @@
                                 <div class="form-group"><label for="adminDoctorEmail">Login email</label><input id="adminDoctorEmail" type="email" maxlength="320" autocomplete="email" required /></div>
                                 <div class="form-group"><label for="adminDoctorPassword">Initial password (at least 8 characters)</label><input id="adminDoctorPassword" type="password" minlength="8" autocomplete="new-password" required /></div>
                                 <div class="form-group"><label for="adminDoctorSpeciality">Speciality</label><input id="adminDoctorSpeciality" maxlength="80" required /></div>
+                                <div class="form-group"><label for="adminDoctorExperience">Years of experience</label><input id="adminDoctorExperience" type="number" min="0" max="80" /></div>
+                                <div class="form-group"><label for="adminDoctorFee">Consultation fee (₹)</label><input id="adminDoctorFee" type="number" min="0" max="50000" /></div>
+                                <div class="form-group"><label for="adminDoctorCity">City</label><input id="adminDoctorCity" maxlength="80" /></div>
                                 <div class="form-group"><label for="adminDoctorLanguages">Languages (comma-separated)</label><input id="adminDoctorLanguages" maxlength="320" placeholder="English, Hindi" required /></div>
                                 <div class="form-group"><label for="adminDoctorBio">Short profile (optional)</label><input id="adminDoctorBio" maxlength="500" /></div>
+                                <div class="form-group"><label for="adminDoctorPhotoInput">Doctor photo (optional)</label><input id="adminDoctorPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" /><div id="adminDoctorPhotoPreview" class="photo-preview"></div></div>
                             </div>
                             <fieldset class="doctor-mode-options">
                                 <legend>Visit types</legend>
@@ -1256,6 +1393,9 @@
                 <div id="adminPanelAudit" class="admin-panel" hidden style="margin-top:16px;">
                     <div id="adminAuditContent"></div>
                 </div>
+                        </div>
+                    </section>
+                </div>
             </div>
         </div>
     </div>
@@ -1269,9 +1409,9 @@
             <div class="modal-body">
                 <p><strong>MediGuide AI gives information only.</strong> It does not replace a doctor and cannot prescribe medicines.</p>
                 <ul class="consent-list">
-                    <li><i class="fas fa-hard-drive" aria-hidden="true"></i> Your key, profile and chats are saved <strong>only on this device</strong>. You can erase them any time in Settings.</li>
-                    <li><i class="fas fa-paper-plane" aria-hidden="true"></i> When you chat or scan, your message and any photo, audio or video you attach are <strong>sent securely to Google Gemini</strong> to get an answer.</li>
-                    <li><i class="fas fa-ban" aria-hidden="true"></i> No tracking or analytics. Your API key is never sent anywhere except Google.</li>
+                    <li><i class="fas fa-hard-drive" aria-hidden="true"></i> Your key and profile stay on this device. Chats stay here unless you opt in to encrypted account history in Settings.</li>
+                    <li><i class="fas fa-paper-plane" aria-hidden="true"></i> Chat questions and attachments are processed by the configured AI. A text-only version of each chat question may be sent to NCBI PubMed to find public research references; your name, account and profile are not sent to PubMed. Avoid adding identifying details to questions.</li>
+                    <li><i class="fas fa-chart-bar" aria-hidden="true"></i> In server mode, medicine search terms are counted without your account or IP to provide aggregate service analytics. Your API key is never sent anywhere except Google.</li>
                 </ul>
                 <div class="form-check">
                     <input type="checkbox" id="consentShareProfile" />
@@ -1303,6 +1443,7 @@
     <div id="toastContainer" aria-live="assertive" aria-atomic="true" class="toast-container"></div>
 
     <!-- ========== APP ENTRY POINT ========== -->
+    <script src="node_modules/chart.js/dist/chart.umd.js"></script>
     <script type="module" src="js/app.js"></script>
 </body>
 

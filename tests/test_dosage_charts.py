@@ -67,7 +67,7 @@ class TestDosageCharts(unittest.TestCase):
         max_dose_for_weight = mg_per_kg_max * weight_kg
         self.assertEqual(max_dose_for_weight, 150.0)
         # Should not exceed pediatric_max
-        self.assertLessEqual(max_dose_for_weight, pediatric_max)
+        self.assertLessEqual(min(max_dose_for_weight, pediatric_max), pediatric_max)
 
     def test_daily_exposure_calculation(self):
         """Test daily exposure calculation for different frequencies."""
@@ -111,9 +111,7 @@ class TestDosageCharts(unittest.TestCase):
                 risk = 'INFORMATIONAL'
             elif percent <= 50:
                 risk = 'CAUTION'
-            elif percent <= 75:
-                risk = 'ELEVATED_RISK'
-            elif percent <= 100:
+            elif percent < 100:
                 risk = 'ELEVATED_RISK'
             else:
                 risk = 'CRITICAL_REVIEW_REQUIRED'

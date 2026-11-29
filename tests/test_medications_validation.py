@@ -13,9 +13,29 @@ DATABASE_NAME = os.getenv("DATABASE_NAME", "mediguide_db")
 
 class TestMedicationDataset(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.client = AsyncIOMotorClient(MONGODB_URL)
-        self.db = self.client[DATABASE_NAME]
-        self.collection = self.db["medications"]
+        self.client = None
+        self.collection = None
+        database_tests = {
+            "test_database_seeded_correctly",
+            "test_database_indexes_exist",
+            "test_dosage_safety_fields_populated",
+            "test_renal_hepatic_flags_populated",
+        }
+        if self._testMethodName not in database_tests:
+            return
+        self.client = AsyncIOMotorClient(
+            MONGODB_URL,
+            serverSelectionTimeoutMS=500,
+            connectTimeoutMS=500,
+        )
+        self.collection = self.client[DATABASE_NAME]["medications"]
+        try:
+            await self.client.admin.command("ping")
+        except Exception as error:
+            self.client.close()
+            self.client = None
+            self.collection = None
+            self.skipTest(f"MongoDB integration tests require a local test server: {error.__class__.__name__}")
 
     async def test_json_file_exists_and_loads(self):
         json_path = os.path.join(os.getcwd(), 'data', 'medications_500.json')
@@ -103,7 +123,8 @@ class TestMedicationDataset(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(meds_with_hepatic, 0, "No medications flagged for hepatic adjustment")
 
     async def asyncTearDown(self):
-        self.client.close()
+        if self.client is not None:
+            self.client.close()
 
 if __name__ == "__main__":
     unittest.main()

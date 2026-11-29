@@ -1,7 +1,7 @@
 {
   "name": "MediGuide AI · Smart Medicine Assistant",
   "short_name": "MediGuide",
-  "description": "Elderly-friendly, CDSCO-approved medicine information for India with a Gemini-powered assistant.",
+  "description": "Elderly-friendly, CDSCO-approved medicine information for India with a local AI-powered assistant.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

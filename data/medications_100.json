@@ -446,6 +446,7 @@
     "active_ingredient": "Aspirin",
     "strength": "75mg",
     "category": "Antiplatelet / NSAID",
+    "doseVerified": false,
     "safe_min": 75.0,
     "safe_max": 325.0,
     "pediatric_max": 0.0,
@@ -453,10 +454,10 @@
     "pregnancy_category": "D",
     "renal_adjustment": true,
     "hepatic_adjustment": true,
-    "sourceName": "CDSCO India / DailyMed",
-    "sourceUrl": "https://cdsco.gov.in",
-    "evidenceTier": 1,
-    "confidenceScore": 99,
+    "sourceName": "Dosage data not verified",
+    "sourceUrl": "",
+    "evidenceTier": 4,
+    "confidenceScore": 0,
     "retrievalDate": "2026-11-15"
   },
   {

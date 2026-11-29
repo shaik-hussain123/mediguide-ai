@@ -83,3 +83,8 @@ logs/
 *.bat
 *.msf
 
+
+# Generated test and coverage reports
+/coverage/
+/playwright-report/
+/test-results/

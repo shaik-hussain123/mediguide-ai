@@ -1,12 +1,14 @@
-/** @file Settings, accessibility prefs (FR-10.1), API key management (FR-9), right to delete (§8.4). */
+/** @file Settings, accessibility prefs (FR-10.1), AI model management (FR-9), right to delete (§8.4). */
 import { $, openModal, showToast } from '../utils/helpers.js';
 import * as store from '../utils/storage.js';
-import * as gemini from '../services/gemini.js';
-import { onAuthChange, isAdmin } from './auth.js';
+import * as ollamaService from '../services/ollama.js';
+import { onAuthChange, isAdmin, currentUser } from './auth.js';
 import { t, onLangChange } from '../i18n.js';
 import { KEYS, APP } from '../config.js';
+import * as backend from '../services/backend.js';
+import { clearCloudChatHistory } from '../services/chatHistory.js';
 
-const DEFAULTS = { elderly: false, contrast: false, font: 'normal', saveHistory: true, voiceMode: false };
+const DEFAULTS = { elderly: false, contrast: false, font: 'normal', saveHistory: true, cloudChatHistory: false, voiceMode: false, speakDoseAlerts: false };
 export const getPrefs = () => ({ ...DEFAULTS, ...store.get(KEYS.prefs, {}) });
 const setPrefs = (patch) => { const p = { ...getPrefs(), ...patch }; store.set(KEYS.prefs, p); applyPrefs(p); return p; };
 
@@ -22,14 +24,17 @@ export function applyPrefs(p = getPrefs()) {
   $('#settingsHighContrast').checked = p.contrast;
   $('#settingsFontSize').value = p.font;
   $('#settingsSaveHistory').checked = p.saveHistory;
+  $('#settingsCloudHistory').checked = p.cloudChatHistory;
+  $('#settingsCloudHistory').disabled = !backend.isOnline() || !currentUser();
+  $('#settingsSpeakDoseAlerts').checked = p.speakDoseAlerts;
 }
 
 /** Chat-panel status line. The key itself is managed by the administrator (admin.js). */
 export function renderKeyStatus() {
-  const active = gemini.aiAvailable();
+  const active = ollamaService.ollamaAvailable();
   $('#apiStatus').className = `api-status${active ? ' active' : ''}`;
   $('#apiStatus').innerHTML = `<i class="fas fa-circle" aria-hidden="true"></i> ${t(active ? 'aiReady' : 'aiNotSet')}`;
-  $('#apiHint').textContent = active ? '' : isAdmin() ? 'Open Admin → API Key to add the Gemini key.' : 'Ask the administrator to add the Gemini API key.';
+  $('#apiHint').textContent = active ? '' : isAdmin() ? 'Open Admin → Ollama Model to configure.' : 'Ask the administrator to ensure Ollama is running.';
 }
 
 export function initSettings({ onSaveHistoryOff }) {
@@ -51,6 +56,20 @@ export function initSettings({ onSaveHistoryOff }) {
     setPrefs({ saveHistory: e.target.checked });
     if (!e.target.checked) { store.remove(KEYS.chat); onSaveHistoryOff?.(); }
   });
+  $('#settingsCloudHistory').addEventListener('change', async (e) => {
+    const enabled = e.target.checked;
+    if (enabled && (!backend.isOnline() || !currentUser())) {
+      e.target.checked = false;
+      showToast('Sign in to the MediGuide server before enabling account chat history.', 'info');
+      return;
+    }
+    setPrefs({ cloudChatHistory: enabled });
+    if (!enabled && backend.isOnline() && currentUser()) {
+      try { await clearCloudChatHistory(); showToast('Saved server chat history deleted.', 'success'); }
+      catch (error) { showToast(`Could not delete server history: ${error.message}`, 'error'); }
+    }
+  });
+  $('#settingsSpeakDoseAlerts').addEventListener('change', (e) => setPrefs({ speakDoseAlerts: e.target.checked }));
 
 
   $('#clearAllDataBtn').addEventListener('click', () => {
@@ -60,8 +79,8 @@ export function initSettings({ onSaveHistoryOff }) {
     setTimeout(() => location.reload(), 600);
   });
 
-  gemini.onKeyChange(renderKeyStatus);
-  onAuthChange(renderKeyStatus);        // hint differs for admins
+  ollamaService.onKeyChange(renderKeyStatus);
+  onAuthChange(() => { renderKeyStatus(); applyPrefs(); });        // hint differs for admins; sync account-history availability
   onLangChange(renderKeyStatus);
   applyPrefs();
 }
