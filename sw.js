@@ -1,5 +1,5 @@
 /* MediGuide AI Service Worker - PWA with offline support */
-const CACHE = 'mediguide-v16';
+const CACHE = 'mediguide-v17';
 const SHELL = [
   './',
   'css/components.css',

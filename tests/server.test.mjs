@@ -132,18 +132,18 @@ globalThis.fetch = async (input, options) => {
 };
 try {
   r = await call('GET', '/api/places/nearby?latitude=12.9716&longitude=77.5946&radius=1000&type=clinic');
-  eq(r.status, 200, 'nearby places fail over after primary Overpass saturation');
-  eq(overpassAttempts, 1, 'primary Overpass is attempted once');
-  eq(backupOverpassAttempts, 1, 'backup Overpass serves the failed primary request');
+  eq(r.status, 200, 'nearby places use the preferred Overpass instance');
+  eq(overpassAttempts, 0, 'unavailable Overpass instance is not attempted first');
+  eq(backupOverpassAttempts, 1, 'preferred Overpass instance serves the request');
   eq(r.json.total, 1, 'nearby place result count');
   eq(r.json.places[0].name, 'Central Health Clinic', 'nearby place data returned');
   r = await call('GET', '/api/places/nearby?latitude=12.9716&longitude=77.5946&radius=1000&type=clinic');
   eq(r.status, 200, 'nearby result is cached');
   eq(backupOverpassAttempts, 1, 'cached search avoids another Overpass request');
   r = await call('GET', '/api/places/nearby?latitude=12.9717&longitude=77.5946&radius=1000&type=clinic');
-  eq(r.status, 200, 'nearby search uses backup during primary cooldown');
-  eq(overpassAttempts, 1, 'primary cooldown avoids repeated unavailable requests');
-  eq(backupOverpassAttempts, 2, 'backup serves searches during primary cooldown');
+  eq(r.status, 200, 'nearby search uses preferred instance for a new location');
+  eq(overpassAttempts, 0, 'unavailable Overpass instance remains a fallback');
+  eq(backupOverpassAttempts, 2, 'preferred instance serves new nearby searches');
 } finally {
   globalThis.fetch = originalFetch;
 }

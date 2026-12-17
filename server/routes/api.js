@@ -214,12 +214,13 @@ const FACILITY_TYPES = {
 };
 const geocodeCache = new Map();
 const OVERPASS_ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://maps.vk.com/osm/tools/overpass/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
 ];
-const OVERPASS_TIMEOUT_MS = 12000;
+const OVERPASS_TIMEOUT_MS = 22000;
 const OVERPASS_COOLDOWN_MS = 60_000;
-const OVERPASS_RETRYABLE_STATUSES = new Set([406, 429, 500, 502, 503, 504]);
+const OVERPASS_RETRYABLE_STATUSES = new Set([403, 406, 408, 429, 500, 502, 503, 504]);
 const NEARBY_CACHE_TTL_MS = 5 * 60_000;
 const nearbyCache = new Map();
 let primaryOverpassCooldownUntil = 0;
@@ -261,7 +262,7 @@ async function fetchNearbyPlaces(latitude, longitude, radius, type) {
   if (cached) nearbyCache.delete(cacheKey);
 
   const tag = FACILITY_TYPES[type];
-  const query = `[out:json][timeout:12];
+  const query = `[out:json][timeout:20];
     (
       node${tag}(around:${radius},${latitude},${longitude});
       way${tag}(around:${radius},${latitude},${longitude});

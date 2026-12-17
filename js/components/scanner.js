@@ -57,7 +57,13 @@ function uploader({ zone, browse, input, preview, kinds }) {
 
 async function ready() {
   if (!(await askConsent())) { showToast('Consent is needed to analyse files with local AI.', 'warn'); return false; }
-  if (!ollamaService.ollamaAvailable()) { showToast('The AI assistant is not set up yet. Please ensure Ollama is running.', 'warn'); return false; }
+  const status = await ollamaService.checkAvailability();
+  if (!status.available) {
+    showToast(status.reason, 'error');
+    const result = $('#scanResult');
+    if (result) result.innerHTML = errorBox(status.reason);
+    return false;
+  }
   return true;
 }
 
@@ -71,33 +77,30 @@ async function askOllama(file, prompt) {
  * Analyze an image via backend Ollama proxy (vision-capable model).
  * Falls back to direct local Ollama if no server.
  */
-async function analyzeImage(file, prompt) {
-  return ollamaService.analyzeImage(file, prompt);
+async function analyzeImage(file, prompt, onProgress) {
+  return ollamaService.analyzeImage(file, prompt, onProgress);
 }
 
-// Both prescription entry points share one verified result for identical image
-// bytes. This prevents separate model samples from showing conflicting answers.
-const prescriptionImageCache = new Map();
-async function analyzePrescriptionImage(file) {
-  let key = `${file.name}:${file.size}:${file.lastModified}`;
-  if (file.arrayBuffer && globalThis.crypto?.subtle) {
-    try {
-      const digest = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-      key = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    } catch { /* Use file metadata when browser hashing is unavailable. */ }
-  }
-  if (prescriptionImageCache.has(key)) return prescriptionImageCache.get(key);
+// Cache only for the same selected File object so matching metadata can never
+// cause a different image to reuse a previous medicine result.
+const SCAN_PROMPT = `Inspect this image once and return ONLY JSON with this shape:
+{"documentType":"medicine_package","confidence":0,"medicineName":"","genericName":"","dosage":"","manufacturer":"","medicines":[{"name":"","strength":"","frequency":"","duration":"","confidence":0}],"notes":""}
+Set documentType to exactly one value: "medicine_package", "prescription", or "other". Classify the image from visible evidence. For a package, copy only the medicine name, strength and manufacturer that are legible on its label; set genericName only when it is printed. Keep medicines empty. For a prescription, set medicineName, genericName, dosage and manufacturer to empty strings; transcribe visible medicine lines literally into medicines and preserve the written units, abbreviations and order. For other images, use documentType "other" and leave medicine fields empty. Never infer, correct, normalize, or guess any name, strength, direction, manufacturer, or clinical information. Use [unclear] for unreadable text. Set confidence from legibility only. Return no clinical advice, uses, dosage recommendations, warnings, side effects, or interactions.`;
+
+const prescriptionImageCache = new WeakMap();
+async function analyzePrescriptionImage(file, onProgress) {
+  if (prescriptionImageCache.has(file)) return prescriptionImageCache.get(file);
 
   const pending = (async () => {
-    const reply = await analyzeImage(file, RX_PROMPT);
+    const reply = await analyzeImage(file, SCAN_PROMPT, onProgress);
     const rawAiText = rawScannerResponse(reply);
     console.log('[Scanner] AI response received:', Boolean(rawAiText));
     const rows = rowsFromAiJson(reply);
     const type = responseDocumentType(reply);
     const aiConfidence = prescriptionAiConfidence(reply);
-    // For uncertain documents, OCR can still recover a prescription the
-    // structured model response failed to classify or parse.
-    const evidence = type === 'medicine_package' ? '' : await ollamaService.transcribePrescription(file).catch(() => '');
+    // analyzeImage already makes one independent OCR pass. Repeating the same
+    // vision work here made blank scans much slower without adding evidence.
+    const evidence = String(reply?.ocrText || '').trim();
     console.log('[Scanner] OCR evidence received:', Boolean(evidence));
     const detected = shouldShowPrescriptionResult(type, rows, evidence, aiConfidence);
     const checkedRows = rows?.length ? verifyPrescriptionRows(rows, evidence) : null;
@@ -131,46 +134,18 @@ async function analyzePrescriptionImage(file) {
         verificationStatus: row.verificationStatus,
       });
     }
-    return { detected, rows: checkedRows, evidence, aiConfidence, rawAiText };
+    return { detected, rows: checkedRows, evidence, aiConfidence, rawAiText, reply };
   })();
-  prescriptionImageCache.set(key, pending);
-  if (prescriptionImageCache.size > 4) prescriptionImageCache.delete(prescriptionImageCache.keys().next().value);
+  prescriptionImageCache.set(file, pending);
   try {
-    const rows = await pending;
-    prescriptionImageCache.set(key, rows);
-    return rows;
+    return await pending;
   } catch (error) {
-    prescriptionImageCache.delete(key);
+    prescriptionImageCache.delete(file);
     throw error;
   }
 }
 
 /* ------------------------------- Scanner ------------------------------- */
-// Enhanced structured prompt for medicine identification
-const SCAN_PROMPT = `You are a medical AI assistant. Analyze this medicine image and return a JSON object with the following structure:
-{
-  "medicineName": "",
-  "genericName": "",
-  "dosage": "",
-  "manufacturer": "",
-  "category": "",
-  "uses": [],
-  "directions": [],
-  "precautions": [],
-  "warnings": [],
-  "sideEffects": [],
-  "interactions": [],
-  "storage": "",
-  "confidence": 0
-}
-
-Rules:
-1. Only identify medicines you can clearly read on the packaging/label
-2. If unsure, set confidence low (0-30) and medicineName to "unclear"
-3. For uses/directions/precautions/warnings/sideEffects/interactions: return arrays of strings
-4. Confidence: 0-100 (100 = absolutely certain, 0 = cannot identify)
-5. Return ONLY valid JSON, no markdown, no extra text`;
-
 function initScanner() {
   const up = uploader({ zone: $('#scanDropZone'), browse: $('#scanBrowseBtn'), input: $('#scanFileInput'), preview: $('#scanPreview'), kinds: ['image'] });
   $('#scanUploadBtn').addEventListener('click', async (e) => {
@@ -180,29 +155,29 @@ function initScanner() {
     const btn = e.currentTarget; btn.disabled = true;
     $('#scanResult').innerHTML = spinner('Uploading image…');
     try {
-      // Detect prescription lines first, so handwritten and printed prescriptions
-      // work in the Image Scanner as well as the Prescription tab.
-      $('#scanResult').innerHTML = spinner('Checking for prescription lines…');
-      const prescriptionResult = await analyzePrescriptionImage(file);
+      // Classify and extract in one structured model request. The service adds
+      // one short literal OCR pass for independent text verification.
+      $('#scanResult').innerHTML = spinner('Reading medicine or prescription text…');
+      const prescriptionResult = await analyzePrescriptionImage(file, ({ stage, view, total }) => {
+        if (stage === 'focused') $('#scanResult').innerHTML = spinner(`Zooming in to re-read small text (${view}/${total})…`);
+      });
       if (prescriptionResult.detected) {
         const prescriptionRows = prescriptionResult.rows;
         if (!prescriptionRows?.length) {
-          $('#scanResult').innerHTML = renderImagePrescriptionResult(null, prescriptionResult.evidence, prescriptionResult.aiConfidence, prescriptionResult.rawAiText);
+          $('#scanResult').innerHTML = renderImagePrescriptionResult(null, prescriptionResult.evidence, prescriptionResult.aiConfidence, prescriptionResult.rawAiText, prescriptionResult.reply?.model);
           logScan('prescription', file);
           return;
         }
         logScan('prescription', file);
         lastRows = prescriptionRows;
-        $('#scanResult').innerHTML = renderImagePrescriptionResult(prescriptionRows, prescriptionResult.evidence, prescriptionResult.aiConfidence, prescriptionResult.rawAiText);
+        $('#scanResult').innerHTML = renderImagePrescriptionResult(prescriptionRows, prescriptionResult.evidence, prescriptionResult.aiConfidence, prescriptionResult.rawAiText, prescriptionResult.reply?.model);
         return;
       }
 
-      $('#scanResult').innerHTML = spinner('Checking the medicine label…');
-      const reply = await analyzeImage(file, SCAN_PROMPT);
+      const reply = prescriptionResult.reply;
       const parsed = parseScanResult(reply);
       const text = parsed.text;
-      // Reuse the OCR transcript gathered by the first document-classification
-      // pass if the package-analysis request's second OCR response is unusable.
+      // Pair the structured result with its independent literal OCR transcript.
       const ocrText = String(reply?.ocrText || prescriptionResult.evidence || '').trim();
       const rawAiText = rawScannerResponse(reply);
       console.log('[Scanner] AI response received:', Boolean(rawAiText));
@@ -226,10 +201,10 @@ function initScanner() {
         const name = (String(text).match(/^NAME:\s*(.+)$/im) || [])[1] || '';
         if (name && !/unclear/i.test(name)) {
           const check = verifyMedicineImageResult({ medicineName: name, confidence: null }, ocrText);
-          $('#scanResult').innerHTML = renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText);
+          $('#scanResult').innerHTML = renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText, reply?.model);
         } else {
           const check = verifyMedicineImageResult({}, ocrText);
-          $('#scanResult').innerHTML = `${renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText)}${ocrMatches.length ? `<div class="scan-matches"><strong>Possible catalog matches — verify manually:</strong>${ocrMatches.map((m) => `<button type="button" class="btn-secondary" data-open="${m.id}">${h(m.name)}</button>`).join('')}</div>` : ''}`;
+          $('#scanResult').innerHTML = `${renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText, reply?.model)}${ocrMatches.length ? `<div class="scan-matches"><strong>Possible catalog matches — verify manually:</strong>${ocrMatches.map((m) => `<button type="button" class="btn-secondary" data-open="${m.id}">${h(m.name)}</button>`).join('')}</div>` : ''}`;
         }
         return;
       }
@@ -253,7 +228,7 @@ function initScanner() {
         verificationStatus: verification.verificationStatus,
       });
       if (verification.verificationStatus !== 'VERIFIED') {
-        $('#scanResult').innerHTML = renderUnverifiedMedicineSuggestion(verification, ocrText, rawAiText);
+        $('#scanResult').innerHTML = renderUnverifiedMedicineSuggestion(verification, ocrText, rawAiText, reply?.model);
         return;
       }
 
@@ -335,10 +310,6 @@ function initScanner() {
 }
 
 /* ----------------------------- Prescription ----------------------------- */
-const RX_PROMPT = `Classify the image before extracting text. Return ONLY valid JSON, no markdown, in this shape:
-{"documentType":"prescription","confidence":0,"medicines":[{"name":"","strength":"","frequency":"","duration":"","confidence":0}],"notes":""}
-Set documentType to exactly one value: "prescription", "medicine_package", or "other". Use "medicine_package" for a medicine box, blister, bottle, or product label; use "prescription" only for a clinician's prescription document with medication instructions; use "other" for all other images. Do not let the example value determine the classification. For a prescription, support old, handwritten, printed, veterinary, and nonstandard forms for people or animals without assuming the patient type. Locate the Rx/medication area and transcribe only visible medicine lines in their original order. Copy the medicine name and any strength, frequency, and duration literally as written. Preserve abbreviations and units; do not expand abbreviations, normalize a dose, infer a familiar medicine, or combine a brand and generic name into one string. Give each medicine and the document an image-reading confidence from 0 to 100 based only on legibility. Never invent a medicine, strength, frequency, duration, or confidence. If the image is clearly a prescription but the writing cannot be read, return one row with name "[unclear]" and the other fields empty. Ignore patient names, addresses, phone numbers, and facility details. For a medicine package or other image, set medicines to []. Keep notes empty. Do not suggest any change to a dose.`;
-
 let lastRows = [];
 
 /** Parse the model's JSON reply into table rows. Returns null if it is not usable JSON. */
@@ -349,7 +320,6 @@ export function rowsFromAiJson(text) {
     if (['medicine_package', 'package', 'other', 'not_prescription'].includes(documentType)) return null;
     const list = data?.medicines;
     if (!Array.isArray(list) || !list.length) return null;
-    const responseConfidence = cleanConfidence(data.confidence);
     const catalog = getAll();
     const rows = list.slice(0, 20).map((m) => {
       const originalName = collapseRepeatedNameToken(cleanPrescriptionField(m?.name));
@@ -377,7 +347,7 @@ export function rowsFromAiJson(text) {
       return {
         raw, aiName: aiName || '[unclear]', evidenceName: aiName || originalName,
         med, strength, strengthUnit: unit, strengthMatches: med && strength != null && unit === (med.unit || 'mg').toLowerCase() ? Number(med.mg) === strength : null,
-        frequency, duration, aiConfidence: cleanConfidence(m?.confidence) ?? responseConfidence,
+        frequency, duration, aiConfidence: cleanConfidence(m?.confidence),
       };
     }).filter((row) => row.evidenceName || row.strength != null || row.frequency || row.duration);
     const seen = new Set();
@@ -409,7 +379,8 @@ function parsePrescriptionAiJson(value) {
 function responseDocumentType(value) {
   const type = String(parsePrescriptionAiJson(value)?.documentType || '').trim().toLowerCase();
   if (type.includes('prescription')) return 'prescription';
-  return ['medicine_package', 'other'].includes(type) ? type : '';
+  if (['medicine_package', 'package'].includes(type)) return 'medicine_package';
+  return type === 'other' ? 'other' : '';
 }
 
 export function hasPrescriptionMarkers(text) {
@@ -419,6 +390,8 @@ export function hasPrescriptionMarkers(text) {
 // Surface uncertain OCR as a prescription result so users can inspect the
 // extracted text instead of silently losing it in the medicine-label flow.
 export function shouldShowPrescriptionResult(type, rows, evidence, confidence) {
+  const visibleMedicineDetails = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|μg|µg|g|ml|tablet|tablets|tab|capsule|caps)\b/i.test(String(evidence || ''));
+  if (type === 'other' && !hasPrescriptionMarkers(evidence) && !visibleMedicineDetails) return false;
   if (type === 'prescription' || Boolean(rows?.length) || hasPrescriptionMarkers(evidence)) return true;
   const score = cleanConfidence(confidence);
   return type !== 'medicine_package' && Boolean(String(evidence || '').trim()) && (score == null || score < 40);
@@ -441,7 +414,11 @@ function rawScannerResponse(value) {
 
 function prescriptionAiConfidence(reply) {
   const parsed = parsePrescriptionAiJson(reply);
-  return cleanConfidence(parsed?.confidence);
+  const itemScores = (Array.isArray(parsed?.medicines) ? parsed.medicines : [])
+    .filter((item) => String(item?.name || item?.strength || item?.frequency || item?.duration || '').trim())
+    .map((item) => cleanConfidence(item?.confidence))
+    .filter((score) => score != null);
+  return itemScores.length ? Math.min(...itemScores) : null;
 }
 
 function normalizePrescriptionText(value) {
@@ -559,7 +536,7 @@ export function verifyPrescriptionRows(rows, evidence) {
     // Never promote the vision model's candidate by itself. Catalog presence,
     // exact OCR name evidence and strength evidence are independent gates.
     let verificationStatus = 'UNVERIFIED';
-    let confidenceScore = Math.min(25, row.aiConfidence ?? 18);
+    let confidenceScore = Math.min(25, row.aiConfidence ?? 25);
     if (databaseMatch && exactName) {
       if (strengthVerified && directionsVerified && confidenceVerified) {
         verificationStatus = 'VERIFIED';
@@ -662,8 +639,10 @@ export function verifyMedicineImageResult(result, ocrText = '') {
   );
   const verificationStatus = strengthMatch && directionsMatch && aiConfidence >= 90 ? 'VERIFIED'
     : databaseNameMatch && !strengthConflict ? 'LIKELY' : 'UNVERIFIED';
+  const hasReadableMedicineEvidence = Boolean(aiName || aiGeneric || String(ocrText || '').trim());
   const confidenceScore = verificationStatus === 'VERIFIED' ? 95
-    : verificationStatus === 'LIKELY' ? 75 : verificationStatus === 'POSSIBLE' ? 50 : Math.min(25, aiConfidence || 18);
+    : verificationStatus === 'LIKELY' ? 75 : verificationStatus === 'POSSIBLE' ? 50
+      : hasReadableMedicineEvidence ? Math.min(25, aiConfidence || 25) : null;
   return {
     aiName, med, databaseMatch, nameMatch: ocrNameMatch, ocrConfidenceScore: strengthConflict ? 45 : ocrConfidenceScore, strengthMatch, strengthConflict, directionsMatch,
     verificationStatus, confidenceScore,
@@ -689,11 +668,12 @@ function renderRawAiEvidence(rawAiText) {
   return `<details class="scan-raw-ai"><summary>Raw AI response (unverified)</summary><pre>${h(rawAiText || 'Unavailable')}</pre></details>`;
 }
 
-function renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText = '') {
+function renderUnverifiedMedicineSuggestion(check, ocrText, rawAiText = '', model = '') {
   const title = check.verificationStatus === 'LIKELY' ? 'Possible Medicine' : 'Possible Medicine Suggestion';
   return `<div class="scan-found"><div class="scan-name">Unable to safely identify medicine</div>
+    ${/^llava(?::|$)/i.test(model) ? '<p class="scan-low-confidence" role="status">This scan used the LLaVA fallback model, which may miss small or handwritten medicine text. For better reading, install and select the configured Qwen vision model, or upload a closer, sharper image.</p>' : ''}
     <p role="status">${title}: <strong>${h(check.aiName || 'No medicine name read')}</strong></p>
-    <dl class="rx-scan-summary"><div><dt>Verification</dt><dd>${h(check.verificationStatus)}</dd></div><div><dt>Confidence</dt><dd>${check.confidenceScore}%${check.verificationStatus === 'UNVERIFIED' ? ' (capped; unverified)' : ''}</dd></div><div><dt>OCR confidence</dt><dd>${check.ocrConfidenceScore}% (name-match heuristic)</dd></div><div><dt>Database match</dt><dd>${check.databaseMatch ? 'YES' : 'NO'}</dd></div><div><dt>Name match</dt><dd>${check.nameMatch ? 'YES' : 'NO'}</dd></div><div><dt>Strength match</dt><dd>${check.strengthMatch ? 'YES' : 'NO'}</dd></div></dl>
+    <dl class="rx-scan-summary"><div><dt>Verification</dt><dd>${h(check.verificationStatus)}</dd></div><div><dt>Confidence</dt><dd>${check.confidenceScore == null ? 'Unavailable — no readable medicine text' : `${check.confidenceScore}%${check.verificationStatus === 'UNVERIFIED' ? ' (capped; unverified)' : ''}`}</dd></div><div><dt>OCR confidence</dt><dd>${check.ocrConfidenceScore}% (name-match heuristic)</dd></div><div><dt>Database match</dt><dd>${check.databaseMatch ? 'YES' : 'NO'}</dd></div><div><dt>Name match</dt><dd>${check.nameMatch ? 'YES' : 'NO'}</dd></div><div><dt>Strength match</dt><dd>${check.strengthMatch ? 'YES' : 'NO'}</dd></div></dl>
     <section class="rx-image-evidence" aria-label="Medicine image matching evidence"><h4>Verification evidence</h4><dl class="rx-scan-evidence"><div><dt>OCR extracted text</dt><dd><pre>${h(ocrText || 'Unavailable')}</pre></dd></div><div><dt>OCR confidence</dt><dd>${check.ocrConfidenceScore}% (name-match heuristic; model score unavailable)</dd></div><div><dt>AI detected</dt><dd>${h(check.aiName || 'None')}</dd></div><div><dt>Database match</dt><dd>${check.databaseMatch ? 'YES' : 'NO'}</dd></div><div><dt>Name match</dt><dd>${check.nameMatch ? 'YES' : 'NO'}</dd></div><div><dt>Strength match</dt><dd>${check.strengthMatch ? 'YES' : 'NO'}</dd></div><div><dt>Strength conflict</dt><dd>${check.strengthConflict ? 'YES' : 'NO'}</dd></div><div><dt>Directions match</dt><dd>${check.directionsMatch ? 'YES' : 'NO'}</dd></div><div><dt>Final verification</dt><dd>${h(check.verificationStatus)}</dd></div><div><dt>Reason</dt><dd>${h(check.reason)}</dd></div></dl>${renderRawAiEvidence(rawAiText)}</section>
     <p class="scan-low-confidence" role="status">${h(check.reason)} Please verify the package manually or upload a clearer image.</p>${note()}</div>`;
 }
@@ -721,18 +701,19 @@ function findOcrCatalogMatches(evidence) {
     .slice(0, 3);
 }
 
-export function renderImagePrescriptionResult(rows, evidence = '', aiConfidence = null, rawAiText = '') {
+export function renderImagePrescriptionResult(rows, evidence = '', aiConfidence = null, rawAiText = '', model = '') {
   if (!rows?.length) {
     lastRows = [];
     const ocrMatches = findOcrCatalogMatches(evidence);
     const ocrConfidence = ocrMatches.length ? (ocrMatches[0].evidenceStatus === 'exact' ? 75 : 55) : 0;
     return `<div class="scan-found"><div class="scan-name"><i class="fas fa-file-prescription" aria-hidden="true"></i> Unable to safely identify medicine</div>
-    <dl class="rx-scan-summary"><div><dt>Medicine</dt><dd>Not confirmed</dd></div><div><dt>AI confidence</dt><dd>${aiConfidence == null ? 'Unavailable' : `${Math.min(25, aiConfidence)}% (capped; unverified)`}</dd></div><div><dt>OCR confidence</dt><dd>${ocrConfidence}% (${ocrMatches.length ? `${ocrMatches[0].evidenceStatus === 'exact' ? 'exact' : 'near'} catalog-name text match; heuristic, not calibrated` : evidence ? 'no exact or near catalog-name match' : 'no readable name evidence'})</dd></div><div><dt>Database match</dt><dd>No confirmed match</dd></div>
+    <dl class="rx-scan-summary"><div><dt>Medicine</dt><dd>Not confirmed</dd></div><div><dt>Medicine text confidence</dt><dd>${aiConfidence == null ? 'Unavailable — no medicine text was extracted' : `${Math.min(25, aiConfidence)}% (capped; unverified)`}</dd></div><div><dt>OCR confidence</dt><dd>${ocrConfidence}% (${ocrMatches.length ? `${ocrMatches[0].evidenceStatus === 'exact' ? 'exact' : 'near'} catalog-name text match; heuristic, not calibrated` : evidence ? 'no exact or near catalog-name match' : 'no readable name evidence'})</dd></div><div><dt>Database match</dt><dd>No confirmed match</dd></div>
       <div><dt>Verification</dt><dd>UNVERIFIED</dd></div></dl>
     ${ocrMatches.length ? `<section class="scan-matches" aria-label="Possible medicine matches"><strong>Possible OCR name matches — verify manually:</strong><ul>${ocrMatches.map(({ medicine, evidenceStatus }) => `<li>${evidenceStatus === 'partial' ? 'Possible spelling match: ' : ''}${h(medicine.generic || medicine.name)}${medicine.name !== medicine.generic ? ` — ${h(medicine.name)}` : ''} (${h(medicine.mg)} ${h(medicine.unit || 'mg')})</li>`).join('')}</ul><p>These are text matches only. The medicine and directions are not confirmed.</p></section>` : ''}
     ${evidence ? `<section class="rx-image-evidence" aria-label="Unverified text read from prescription"><h4><i class="fas fa-file-lines" aria-hidden="true"></i> OCR Text — verify against the original</h4><pre>${h(evidence)}</pre><p>Check the OCR text against the original prescription and verify the medicine manually.</p></section>` : '<p class="scan-low-confidence" role="status">No readable medicine text was returned. Retake the photo with the medicine lines in focus, good lighting, and no glare, or enter the text manually in the Prescription tab.</p>'}${renderRawAiEvidence(rawAiText)}
     <p class="warn-text"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> No medicine has been identified. Verify the original prescription with a pharmacist. Do not use this analysis to decide what medicine or dose to take.</p>
-    <p class="alt-note">Do not use this analysis to decide what medicine or dose to take.</p>${note()}</div>`;
+    ${aiConfidence == null ? '<p class="alt-note">The model’s image-classification score is not a medicine-reading confidence.</p>' : ''}
+    ${/^llava(?::|$)/i.test(model) ? '<p class="scan-low-confidence" role="status">This scan used the LLaVA fallback model, which may miss small or handwritten medicine text. For better reading, install and select the configured Qwen vision model, or upload a closer, sharper image.</p>' : ''}${note()}</div>`;
   }
   return `<div class="scan-found"><div class="scan-name"><i class="fas fa-file-prescription" aria-hidden="true"></i> Prescription detected</div>
     ${renderRxTable(rows, { source: 'image', evidence })}${renderRawAiEvidence(rawAiText)}</div>`;
@@ -790,8 +771,8 @@ function initPrescription() {
     $('#rxResult').innerHTML = spinner('Reading the prescription…');
     try {
       logScan('prescription', file);
-      const { rows, evidence, aiConfidence, rawAiText } = await analyzePrescriptionImage(file);
-      $('#rxResult').innerHTML = renderImagePrescriptionResult(rows, evidence, aiConfidence, rawAiText);
+      const { rows, evidence, aiConfidence, rawAiText, reply } = await analyzePrescriptionImage(file);
+      $('#rxResult').innerHTML = renderImagePrescriptionResult(rows, evidence, aiConfidence, rawAiText, reply?.model);
     } catch (err) { $('#rxResult').innerHTML = errorBox(err.message); } finally { btn.disabled = false; }
   });
 }

@@ -10,6 +10,7 @@
     "make-admin": "node --no-warnings server/cli.js make-admin",
     "test": "node --no-warnings tests/run.mjs && node --no-warnings tests/server.test.mjs",
     "test:unit": "vitest run",
+    "test:ocr": "vitest run tests/unit/ocr-accuracy-benchmark.test.js && node scripts/ocr-validation-report.mjs",
     "test:unit:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",

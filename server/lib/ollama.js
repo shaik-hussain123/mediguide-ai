@@ -121,7 +121,7 @@ export async function analyzeImage({ image, prompt }) {
     prompt: prompt || 'Identify this medicine package. Extract medicine name, dosage, manufacturer, warnings, and visible text.',
     images: [imageData],  // Base64 encoded image
     stream: false,
-    options: { temperature: prescriptionPrompt ? 0.1 : 0.3, num_predict: prescriptionPrompt ? 512 : 1024 },
+    options: { temperature: prescriptionPrompt ? 0.1 : 0.1, num_predict: prescriptionPrompt ? 1024 : 768 },
   };
 
   const chain = [...new Set([visionModel, 'llava:latest'])];
@@ -140,7 +140,7 @@ export async function analyzeImage({ image, prompt }) {
           stream: false,
           options: {
             ...body.options,
-            num_predict: Math.max(structuredPrescriptionPrompt ? 4096 : 1024, body.options.num_predict),
+            num_predict: Math.min(body.options.num_predict, structuredPrescriptionPrompt ? 1536 : 768),
           },
         } : { ...body, model };
         res = await fetch(`${getEndpoint()}${qwenVision ? '/api/chat' : '/api/generate'}`, {

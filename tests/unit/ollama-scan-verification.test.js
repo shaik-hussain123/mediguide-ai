@@ -7,7 +7,7 @@ describe('medicine package OCR gate', () => {
       const body = JSON.parse(options.body);
       const prompt = body.messages?.[0]?.content || body.prompt || '';
       const content = /medicineName/.test(prompt) ? '{"medicineName":"Dolo 650","dosage":"650 mg","confidence":99}'
-        : /transcribe only the text/i.test(prompt) ? 'Dolo 650 mg · Paracetamol' : 'Prescription image';
+        : /literal OCR transcription/i.test(prompt) ? 'Dolo 650 mg · Paracetamol' : 'Prescription image';
       return { ok: true, status: 200, json: async () => body.messages
         ? { message: { content } } : { response: content } };
     });
@@ -22,6 +22,18 @@ describe('medicine package OCR gate', () => {
     expect(console.log).toHaveBeenCalledWith('[Scanner] AI response received:', true);
     expect(console.log).toHaveBeenCalledWith('[Scanner] OCR transcription received:', true);
     expect(JSON.stringify(console.log.mock.calls)).not.toContain('Dolo 650');
+  });
+
+  it('uses OCR instructions that support both the shared prescription and package scan flow', async () => {
+    const { analyzeImage } = await import('../../js/services/ollama.js');
+    const image = new File([new Uint8Array([1, 2, 3])], 'medicine.jpg', { type: 'image/jpeg' });
+    await analyzeImage(image, '{"documentType":"prescription","medicineName":"","medicines":[]}');
+
+    const requestBody = JSON.parse(globalThis.fetch.mock.calls[1][1].body);
+    const ocrPrompt = requestBody.messages[0].content;
+    expect(ocrPrompt).toContain('literal OCR transcription');
+    expect(ocrPrompt).toContain('medicine package or prescription');
+    expect(ocrPrompt).toContain('do not expand abbreviations or guess');
   });
 
   it('reuses uploaded image bytes across separate scanner passes', async () => {
@@ -59,5 +71,26 @@ describe('medicine package OCR gate', () => {
     const result = await analyzeImage(image, 'Classify this image.');
     expect(globalThis.fetch.mock.calls.map(([, options]) => JSON.parse(options.body).model)).toEqual(['qwen3-vl:4b', 'llava:latest']);
     expect(result.model).toBe('llava:latest');
+  });
+});
+
+describe('scanner service readiness', () => {
+  beforeEach(() => vi.resetModules());
+
+  it('requires Ollama to answer and have a vision model installed', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ models: [{ name: 'qwen3-vl:4b' }] }),
+    });
+    const { checkAvailability } = await import('../../js/services/ollama.js');
+    await expect(checkAvailability()).resolves.toEqual({ available: true, reason: '' });
+  });
+
+  it('reports the real endpoint failure instead of claiming AI is ready', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed'));
+    const { checkAvailability } = await import('../../js/services/ollama.js');
+    const status = await checkAvailability();
+    expect(status.available).toBe(false);
+    expect(status.reason).toMatch(/Ollama at .*could not be reached/);
   });
 });

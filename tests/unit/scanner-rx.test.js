@@ -8,7 +8,10 @@ import {
   verifyPrescriptionRows,
 } from '../../js/components/scanner.js';
 
-const makeRows = (medicines, confidence = 82) => rowsFromAiJson({ documentType: 'prescription', confidence, medicines });
+const makeRows = (medicines, confidence = 82) => rowsFromAiJson({
+  documentType: 'prescription', confidence,
+  medicines: medicines.map((medicine) => ({ confidence, ...medicine })),
+});
 
 describe('prescription image response parsing', () => {
   it('accepts a structured route response and carries confidence', () => {

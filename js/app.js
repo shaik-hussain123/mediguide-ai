@@ -226,7 +226,7 @@ function setSidebarOpen(open) {
   $('#sidebarToggle').setAttribute('aria-expanded', String(open));
   $('#sidebarToggle').setAttribute('aria-label', open ? t('closeNavigation') : t('openNavigation'));
   $('#sidebarScrim').hidden = !open;
-  if (open) $('#appSidebar').querySelector('.sidebar-profile-action, .sidebar-tools .nav-btn:not([hidden])')?.focus();
+  if (open) $('#appSidebar').querySelector('.sidebar-profile-action')?.focus();
 }
 
 function resetSidebarHealth(note) {

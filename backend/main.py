@@ -127,7 +127,7 @@ MAX_JSON_SIZE = int(os.getenv("MAX_JSON_SIZE", "1048576"))  # 1MB default
 CSP_POLICY = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https:; "
-    "font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://overpass-api.de; "
+    "font-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://overpass-api.de https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
     "frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
 

@@ -210,7 +210,7 @@ async def analyze_image(req: ImageAnalyzeRequest):
                     "stream": False,
                     "options": {
                         "temperature": 0.1,
-                        "num_predict": 4096 if re.search(r"documentType|medicines\s*\[", prompt, re.I) else 1024,
+                        "num_predict": 1536 if re.search(r"documentType|medicines\s*\[", prompt, re.I) else 768,
                     },
                 } if qwen_vision else {
                     "model": model,

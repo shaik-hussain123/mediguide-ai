@@ -21,11 +21,39 @@ export const getProvider = () => PROVIDER_OLLAMA;
 export const getApiKey = () => store.get('mg_api_key', '');
 /** True if an explicit API key has been stored locally. */
 export const hasApiKey = () => Boolean(getApiKey());
-/** True when the configured Ollama endpoint is reachable (server-ready) or local mode. */
+/** Synchronous readiness hint for existing UI; use checkAvailability before starting a scan. */
 export const ollamaAvailable = () => backend.serverAiReady() || !serverMode();
 export const aiAvailable = ollamaAvailable;
 backend.onChange(notify);
 export const onKeyChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+
+/** Verify the actual inference endpoint and report a useful local setup error. */
+export async function checkAvailability() {
+  if (backend.isOnline()) {
+    await backend.refreshHealth();
+    if (backend.serverAiReady()) return { available: true, reason: '' };
+    return { available: false, reason: 'The MediGuide server is running, but its Ollama service is unavailable. Start Ollama and confirm the server endpoint is correct.' };
+  }
+
+  const endpoint = getEndpoint();
+  try {
+    const response = await fetch(`${endpoint}/api/tags`, {
+      cache: 'no-store',
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(2500) : undefined,
+    });
+    if (!response.ok) return { available: false, reason: `Ollama returned HTTP ${response.status} at ${endpoint}.` };
+    const { models = [] } = await response.json();
+    const names = models.map((model) => model.name || '');
+    const installed = visionModels().some((wanted) => names.some((name) => name === wanted || name.startsWith(`${wanted}:`)));
+    if (!installed) return { available: false, reason: `Ollama is running at ${endpoint}, but no supported vision model is installed. Install ${getVisionModel()} or llava:latest.` };
+    return { available: true, reason: '' };
+  } catch (error) {
+    const detail = error?.name === 'AbortError' || error?.name === 'TimeoutError'
+      ? 'the connection timed out'
+      : 'the service could not be reached (check Ollama is running and browser access is allowed)';
+    return { available: false, reason: `Ollama at ${endpoint}: ${detail}.` };
+  }
+}
 export const getModel = () => {
   const configured = store.get('mg_model', '');
   return configured === 'llama3.2' || configured === 'llama3.2:latest' ? configured : 'llama3.2:latest';
@@ -48,7 +76,9 @@ async function generateLocalVision({ image, prompt, options = {} }) {
       model,
       messages: [{ role: 'user', content: prompt, images: [image] }],
       stream: false,
-      options: { ...options, num_predict: Math.max(/documentType|medicines\s*\[/i.test(prompt) ? 4096 : 1024, options.num_predict || 0) },
+      // Keep image responses bounded. Large completion budgets add latency and
+      // encourage verbose generations without improving text visible in pixels.
+      options: { ...options, num_predict: Math.min(options.num_predict || 768, /documentType|medicines\s*\[/i.test(prompt) ? 1536 : 768) },
     } : { model, prompt, images: [image], stream: false, options };
     const response = await fetch(`${endpoint}${qwenVision ? '/api/chat' : '/api/generate'}`, {
       method: 'POST',
@@ -186,7 +216,7 @@ export async function ask(options) {
  * Uses /api/medicine/analyze for structured JSON response.
  * Falls back to /api/ai/analyze-image then direct local Ollama if server is not available.
  */
-export async function analyzeImage(file, prompt = null) {
+export async function analyzeImage(file, prompt = null, onProgress = () => {}) {
   const { mime, data: base64 } = await prepareVisionImage(file);
   const dataUri = `data:${mime};base64,${base64}`;
   const ollamaPrompt = prompt || 'Identify this medicine package. Return JSON with: medicineName, genericName, dosage, manufacturer, category, uses[], directions[], precautions[], warnings[], sideEffects[], interactions[], storage, confidence (0-100). Only return valid JSON.';
@@ -195,15 +225,38 @@ export async function analyzeImage(file, prompt = null) {
   // A structured answer can fail even when the label text is readable. Ask the
   // same vision model for a literal transcription so the scanner can still help.
   const transcribeLabel = async () => {
-    const textPrompt = 'Read and transcribe only the text that is visibly printed on this medicine package or label. Preserve brand names, generic names, and strengths exactly as seen. Mark unreadable portions as [unclear]. Do not infer a medicine, use, dose, or safety information.';
-    if (backend.serverAiReady()) {
-      const response = await backend.api('/api/medicine/ocr', { method: 'POST', body: { image: dataUri, prompt: textPrompt } });
-      console.log('[Scanner] OCR transcription received:', Boolean(response?.text));
-      return cleanOcrText(response?.text);
+    // The shared scanner prompt classifies both packages and prescriptions.
+    // Keep OCR instructions valid for either kind of image; a prescription-only
+    // prompt caused medicine-package labels to be transcribed as empty.
+    const textPrompt = 'Perform literal OCR transcription; do not identify, summarize, or advise. Read the medicine package or prescription text directly from the pixels. For a package, transcribe every legible line containing the brand, generic ingredient, strength, dosage form, and manufacturer exactly as printed. For a prescription, transcribe each medicine line and its written directions in order. Preserve spelling, numbers, units, and line breaks; do not expand abbreviations or guess. Mark only unreadable words [unclear]. Ignore patient and clinician identity details. Return only the transcription. Return an empty response only when no medicine package or prescription is visible.';
+    const transcribe = async (image, mime) => {
+      if (backend.serverAiReady()) {
+        const response = await backend.api('/api/medicine/ocr', { method: 'POST', body: { image: `data:${mime};base64,${image}`, prompt: textPrompt } });
+        return cleanOcrText(response?.text);
+      }
+      const out = await generateLocalVision({ image, prompt: textPrompt, options: { temperature: 0, num_predict: 512 } });
+      return cleanOcrText(out.text);
+    };
+    let text = '';
+    try { text = await transcribe(base64, mime); }
+    catch (error) { console.warn('[Scanner] First OCR pass unavailable:', error.message); }
+
+    // A full-frame pass often loses small print after the vision model resizes
+    // the image. Use overlapping, enlarged views when the transcript is blank,
+    // short, or uncertain. Stop as soon as a medicine line is readable.
+    let bestText = text;
+    const focusedViews = isUsefulMedicineOcr(bestText) ? [] : await prepareFocusedMedicineImages(file);
+    for (const [index, view] of focusedViews.entries()) {
+      if (isUsefulMedicineOcr(bestText)) break;
+      onProgress({ stage: 'focused', view: index + 1, total: focusedViews.length });
+      try {
+        const candidate = await transcribe(view.data, view.mime);
+        if (medicineOcrScore(candidate) > medicineOcrScore(bestText)) bestText = candidate;
+      } catch (error) { console.warn('[Scanner] Focused medicine OCR pass unavailable:', error.message); }
     }
-    const out = await generateLocalVision({ image: base64, prompt: textPrompt, options: { temperature: 0.1, num_predict: 512 } });
-    console.log('[Scanner] OCR transcription received:', Boolean(out.text));
-    return cleanOcrText(out.text);
+    text = bestText;
+    console.log('[Scanner] OCR transcription received:', Boolean(text));
+    return text;
   };
   const withTranscriptionWhenUnclear = async (reply) => {
     if (!/\bmedicineName\b/i.test(ollamaPrompt)) return reply;
@@ -252,7 +305,7 @@ export async function analyzeImage(file, prompt = null) {
   }
 
   try {
-    const out = await generateLocalVision({ image: base64, prompt: ollamaPrompt, options: { temperature: prescriptionPrompt ? 0 : 0.3, num_predict: prescriptionPrompt ? 4096 : 1024 } });
+    const out = await generateLocalVision({ image: base64, prompt: ollamaPrompt, options: { temperature: prescriptionPrompt ? 0 : 0.1, num_predict: prescriptionPrompt ? 1536 : 768 } });
     console.log('[Scanner] AI response received:', Boolean(out.text));
     return withTranscriptionWhenUnclear(out);
   } catch (e) {
@@ -308,8 +361,10 @@ async function prepareVisionImage(file) {
   try { bitmap = await createImageBitmap(file); } catch { return original; }
   try {
     const largestSide = Math.max(bitmap.width, bitmap.height);
-    const scale = Math.min(3, 1536 / largestSide);
-    if (scale > 1.02 || largestSide > 1536) {
+    // Preserve more label detail than the previous 1536px cap. Resizing large
+    // phone photos that aggressively made small strength text disappear.
+    const scale = Math.min(3, 2048 / largestSide);
+    if (scale > 1.02 || largestSide > 2048) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(bitmap.width * scale));
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -317,7 +372,8 @@ async function prepareVisionImage(file) {
       if (!context) return original;
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.filter = 'grayscale(1) contrast(1.15)';
+      const exposure = sampleExposure(bitmap);
+      context.filter = exposure < 72 ? 'brightness(1.24) contrast(1.16)' : exposure > 225 ? 'brightness(0.92) contrast(1.12)' : 'contrast(1.08)';
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const data = canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
       if (data && data.length * 0.75 <= 5 * 1024 * 1024) return { mime: 'image/jpeg', data };
@@ -326,4 +382,71 @@ async function prepareVisionImage(file) {
     console.warn('[Scanner] Image enhancement skipped:', error.message);
   } finally { bitmap.close?.(); }
   return original;
+}
+
+function sampleExposure(bitmap) {
+  try {
+    const sample = document.createElement('canvas');
+    sample.width = 48; sample.height = 48;
+    const context = sample.getContext('2d', { willReadFrequently: true });
+    if (!context) return 128;
+    context.drawImage(bitmap, 0, 0, sample.width, sample.height);
+    const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
+    let total = 0;
+    for (let i = 0; i < pixels.length; i += 4) total += 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+    return total / (pixels.length / 4);
+  } catch { return 128; }
+}
+
+function medicineOcrScore(text) {
+  if (!text) return 0;
+  const characters = (text.match(/[a-z0-9]/gi) || []).length;
+  const lines = text.split(/\r?\n/).filter(Boolean).length;
+  const units = (text.match(/\b(?:mg|mcg|g|ml|tablet|tablets|capsule|capsules)\b/gi) || []).length;
+  const uncertain = (text.match(/\[(?:unclear|illegible|unreadable)\]/gi) || []).length;
+  return Math.min(characters, 100) + Math.min(lines, 5) * 3 + Math.min(units, 3) * 8 - uncertain * 20;
+}
+
+function isUsefulMedicineOcr(text) {
+  if (!text || /\[(?:unclear|illegible|unreadable)\]/i.test(text)) return false;
+  const characters = (text.match(/[a-z0-9]/gi) || []).length;
+  const hasStrength = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|μg|µg|g|ml)\b/i.test(text);
+  return characters >= 20 || (characters >= 12 && hasStrength);
+}
+
+/** Create enlarged, overlapping text regions for a conservative OCR retry. */
+async function prepareFocusedMedicineImages(file) {
+  if (!file.type?.startsWith('image/') || typeof createImageBitmap !== 'function' || typeof document === 'undefined') return [];
+  let bitmap;
+  try { bitmap = await createImageBitmap(file); } catch { return null; }
+  try {
+    const w = bitmap.width; const h = bitmap.height;
+    const exposure = sampleExposure(bitmap);
+    const portrait = h > w * 1.15;
+    const regions = portrait
+      ? [
+        { x: 0, y: 0, w, h: Math.round(h * 0.6) },
+        { x: 0, y: Math.round(h * 0.4), w, h: Math.round(h * 0.6) },
+      ]
+      : [
+        { x: Math.round(w * 0.16), y: Math.round(h * 0.14), w: Math.round(w * 0.68), h: Math.round(h * 0.72) },
+        { x: Math.round(w * 0.06), y: Math.round(h * 0.26), w: Math.round(w * 0.88), h: Math.round(h * 0.48) },
+      ];
+    return regions.map((region) => {
+      const scale = Math.min(3, 2048 / Math.max(region.w, region.h));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(region.w * scale));
+      canvas.height = Math.max(1, Math.round(region.h * scale));
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+      context.filter = exposure < 72 ? 'brightness(1.24) contrast(1.16)' : 'contrast(1.1)';
+      context.drawImage(bitmap, region.x, region.y, region.w, region.h, 0, 0, canvas.width, canvas.height);
+      const encoded = canvas.toDataURL('image/jpeg', 0.94).split(',')[1];
+      return encoded && encoded.length * 0.75 <= 5 * 1024 * 1024 ? { mime: 'image/jpeg', data: encoded } : null;
+    }).filter(Boolean);
+  } catch (error) {
+    console.warn('[Scanner] Focused image crop skipped:', error.message);
+    return [];
+  } finally { bitmap.close?.(); }
 }

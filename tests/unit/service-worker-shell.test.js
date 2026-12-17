@@ -7,7 +7,7 @@ const serviceWorker = readFileSync(path.join(root, 'sw.js'), 'utf8');
 
 describe('service worker application shell', () => {
   it('invalidates old caches when application assets change', () => {
-    expect(serviceWorker).toContain("const CACHE = 'mediguide-v16'");
+    expect(serviceWorker).toContain("const CACHE = 'mediguide-v17'");
   });
 
   it('pre-caches every recently missing browser module needed for offline app startup', () => {

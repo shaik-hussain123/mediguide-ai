@@ -39,7 +39,7 @@ Ollama runs locally and requires no API key. Google OAuth credentials are option
 The health summary covers the most recent 30 days of dose logs. An adherence value is `null` when no doses have been logged; it is not a clinical risk score.
 Share links show only the selected sections, expire after 24 hours, and can be revoked by the patient. The token is returned only when the link is created; the database stores its hash and an encrypted report snapshot. Anyone with the link can view it until it expires or is revoked.
 
-Nearby healthcare searches use a public OpenStreetMap Overpass instance, with `overpass.private.coffee` as a failover when the primary is busy. Results are cached for five minutes and requests are limited per client IP. The selected location may be sent to either instance.
+Nearby healthcare searches use `overpass.private.coffee` as the primary public OpenStreetMap Overpass instance, with the VK Maps and `overpass-api.de` instances as failovers. Results are cached for five minutes and requests are limited per client IP. The selected location may be sent to any of these instances.
 
 ## Live Admin Analytics
 
